@@ -28,9 +28,15 @@ export function defaultConfig() {
         group: { targetId: "", targetName: "" },
         user: { targetId: "", targetName: "" },
       },
+      targetHistory: {
+        group: [],
+        user: [],
+      },
     },
   };
 }
+
+export const MAX_TARGET_HISTORY = 8;
 
 function isObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -102,6 +108,30 @@ function normalizeTargetId(value) {
     });
   }
   return trimmed;
+}
+
+function normalizeTargetHistory(history) {
+  const source = isObject(history) ? history : {};
+  const result = { group: [], user: [] };
+  for (const type of ["group", "user"]) {
+    const list = Array.isArray(source[type]) ? source[type] : [];
+    const seen = new Set();
+    for (const item of list) {
+      if (!isObject(item)) continue;
+      let targetId = "";
+      try {
+        targetId = normalizeTargetId(item.targetId);
+      } catch {
+        continue;
+      }
+      if (!targetId || seen.has(targetId)) continue;
+      seen.add(targetId);
+      const targetName = typeof item.targetName === "string" ? item.targetName.trim().slice(0, 200) : "";
+      result[type].push({ targetId, targetName });
+      if (result[type].length >= MAX_TARGET_HISTORY) break;
+    }
+  }
+  return result;
 }
 
 function cleanFieldLabel(label) {
@@ -239,6 +269,7 @@ export function mergeConfig(current, patch) {
       targetName: typeof target?.targetName === "string" ? target.targetName : "",
     };
   }
+  base.onebot.targetHistory = normalizeTargetHistory(base.onebot.targetHistory);
 
   const applyTargetPatch = (type, patch) => {
     if (!isObject(patch)) return;
@@ -289,6 +320,14 @@ export function mergeConfig(current, patch) {
 
   base.onebot.targetId = base.onebot.targets[base.onebot.targetType].targetId;
   base.onebot.targetName = base.onebot.targets[base.onebot.targetType].targetName;
+
+  // 记录最近保存/切换过的会话，按最近使用排序（相同 ID 去重并移到最前）。
+  if (base.onebot.targetId) {
+    const type = base.onebot.targetType;
+    const rest = base.onebot.targetHistory[type].filter((item) => item.targetId !== base.onebot.targetId);
+    rest.unshift({ targetId: base.onebot.targetId, targetName: base.onebot.targetName || "" });
+    base.onebot.targetHistory[type] = rest.slice(0, MAX_TARGET_HISTORY);
+  }
 
   if (!base.onebot.httpUrl) {
     throw new AppError("OneBot HTTP 地址不能为空", { status: 400, code: "INVALID_CONFIG" });
@@ -349,6 +388,16 @@ export function publicConfig(config) {
           targetId: config.onebot.targets?.user?.targetId ?? "",
           targetName: config.onebot.targets?.user?.targetName ?? "",
         },
+      },
+      targetHistory: {
+        group: (config.onebot.targetHistory?.group ?? []).map((item) => ({
+          targetId: item.targetId,
+          targetName: item.targetName ?? "",
+        })),
+        user: (config.onebot.targetHistory?.user ?? []).map((item) => ({
+          targetId: item.targetId,
+          targetName: item.targetName ?? "",
+        })),
       },
     },
     ready: missing.length === 0,

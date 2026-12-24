@@ -73,11 +73,26 @@
             </span>
           </button>
           <div class="target-actions">
+            <button class="target-history-btn" id="target-history-btn" type="button" title="从历史会话快速切换" aria-haspopup="true" aria-expanded="false" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v5l3.2 2M3.5 12a8.5 8.5 0 1 0 2.5-6M3.5 4.5V8H7" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              历史
+            </button>
             <button class="target-switch" id="quick-target-type-btn" type="button" title="切换到私聊" aria-label="切换到私聊">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.2 7h10.6m0 0-3.1-3.1M17.8 7l-3.1 3.1M16.8 17H6.2m0 0 3.1 3.1M6.2 17l3.1-3.1" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
               <span id="quick-target-type-label">切换到私聊</span>
             </button>
             <button class="target-edit" id="target-edit-btn" type="button" title="修改发送目标">修改</button>
+          </div>
+          <div class="target-history-menu" id="target-history-menu" hidden>
+            <div class="history-menu-group" id="history-menu-group-column" hidden>
+              <span class="history-menu-title">群聊</span>
+              <div class="history-menu-list" id="history-menu-group-list"></div>
+            </div>
+            <div class="history-menu-group" id="history-menu-user-column" hidden>
+              <span class="history-menu-title">私聊</span>
+              <div class="history-menu-list" id="history-menu-user-list"></div>
+            </div>
+            <p class="history-menu-empty" id="history-menu-empty" hidden>还没有历史会话，保存一次发送目标后就会出现在这里。</p>
           </div>
         </div>
 
@@ -86,7 +101,10 @@
           <textarea id="text-input" maxlength="100" spellcheck="false" placeholder="例如：大家晚上好，今天也辛苦啦。&#10;支持多行文字，所选语音服务会把它合成一段语音。"></textarea>
           <div class="editor-meta">
             <span id="char-count">0 / 100</span>
-            <span><kbd>Ctrl</kbd> + <kbd>Enter</kbd> 快速发送</span>
+            <button class="shortcut-btn" id="shortcut-btn" type="button" title="点击自定义快速发送快捷键">
+              <span class="shortcut-keys" id="shortcut-keys"><kbd>Ctrl</kbd><span class="shortcut-plus">+</span><kbd>Enter</kbd></span>
+              <span class="shortcut-text" id="shortcut-text">快速发送</span>
+            </button>
           </div>
         </div>
 
@@ -414,6 +432,11 @@
                 <span class="field-label">会话名称 <small>（仅用于界面显示，可留空）</small></span>
                 <input id="onebot-target-name" type="text" autocomplete="off" placeholder="例如：测试群">
               </label>
+            </div>
+
+            <div class="target-history-block" id="target-history-block" hidden>
+              <span class="field-label">历史会话 <small>（点击快速填入，无需重新搜索）</small></span>
+              <div class="target-history-chips" id="target-history-chips"></div>
             </div>
 
             <p class="record-note">

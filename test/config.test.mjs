@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ConfigStore, defaultConfig, mergeConfig, publicConfig } from "../src/config.mjs";
+import { ConfigStore, defaultConfig, mergeConfig, publicConfig, MAX_TARGET_HISTORY } from "../src/config.mjs";
 import { AppError } from "../src/errors.mjs";
 import { PROVIDER_CATALOG, providerIds } from "../src/providers/catalog.mjs";
 
@@ -225,6 +225,48 @@ test("群聊和私聊目标分开保存，切换类型不会互相覆盖", () =>
   const view = publicConfig(backToGroup);
   assert.equal(view.onebot.targets.group.targetId, "111");
   assert.equal(view.onebot.targets.user.targetId, "222");
+});
+
+test("群聊和私聊目标会记录历史会话并按最近使用排序", () => {
+  let cfg = defaultConfig();
+  assert.deepEqual(cfg.onebot.targetHistory, { group: [], user: [] });
+
+  cfg = mergeConfig(cfg, { onebot: { targetType: "group", targetId: "111", targetName: "群一" } });
+  cfg = mergeConfig(cfg, { onebot: { targetType: "user", targetId: "222", targetName: "好友一" } });
+  cfg = mergeConfig(cfg, { onebot: { targetType: "group", targetId: "333", targetName: "群二" } });
+  assert.deepEqual(cfg.onebot.targetHistory.group, [
+    { targetId: "333", targetName: "群二" },
+    { targetId: "111", targetName: "群一" },
+  ]);
+  assert.deepEqual(cfg.onebot.targetHistory.user, [{ targetId: "222", targetName: "好友一" }]);
+
+  // 重复选择已有会话会移到最前并更新名称
+  cfg = mergeConfig(cfg, { onebot: { targetType: "group", targetId: "111", targetName: "群一改名" } });
+  assert.deepEqual(cfg.onebot.targetHistory.group.map((item) => item.targetId), ["111", "333"]);
+  assert.equal(cfg.onebot.targetHistory.group[0].targetName, "群一改名");
+
+  // 从历史列表直接切换私聊：只带 targetId / targetName 也能更新历史顺序
+  cfg = mergeConfig(cfg, { onebot: { targetType: "user", targetId: "222", targetName: "好友一" } });
+  assert.equal(cfg.onebot.targetType, "user");
+  assert.equal(cfg.onebot.targetId, "222");
+  assert.equal(cfg.onebot.targetHistory.user[0].targetId, "222");
+
+  // 历史最多保留 MAX_TARGET_HISTORY 条，最新在前
+  for (let i = 0; i < MAX_TARGET_HISTORY + 4; i += 1) {
+    cfg = mergeConfig(cfg, { onebot: { targetType: "group", targetId: String(1000 + i), targetName: `群${i}` } });
+  }
+  assert.equal(cfg.onebot.targetHistory.group.length, MAX_TARGET_HISTORY);
+  assert.equal(cfg.onebot.targetHistory.group[0].targetId, String(1000 + MAX_TARGET_HISTORY + 3));
+
+  // 公开视图包含历史，不包含密钥
+  const view = publicConfig(cfg);
+  assert.equal(view.onebot.targetHistory.group.length, MAX_TARGET_HISTORY);
+  assert.equal(view.onebot.targetHistory.user[0].targetName, "好友一");
+
+  // 旧配置没有 targetHistory 时自动补空历史
+  const legacy = mergeConfig(defaultConfig(), { onebot: { targetId: "55", targetName: "旧目标" } });
+  assert.deepEqual(legacy.onebot.targetHistory.group, [{ targetId: "55", targetName: "旧目标" }]);
+  assert.deepEqual(legacy.onebot.targetHistory.user, []);
 });
 
 test("语音、OneBot、目标三个分区可以分别保存", () => {

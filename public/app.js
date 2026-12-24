@@ -16,6 +16,13 @@ const els = {
   targetBannerSubtitle: $("target-banner-subtitle"),
   targetBannerMain: $("target-banner-main"),
   targetEditBtn: $("target-edit-btn"),
+  targetHistoryBtn: $("target-history-btn"),
+  targetHistoryMenu: $("target-history-menu"),
+  historyMenuGroupColumn: $("history-menu-group-column"),
+  historyMenuUserColumn: $("history-menu-user-column"),
+  historyMenuGroupList: $("history-menu-group-list"),
+  historyMenuUserList: $("history-menu-user-list"),
+  historyMenuEmpty: $("history-menu-empty"),
   quickTargetTypeBtn: $("quick-target-type-btn"),
   quickTargetTypeLabel: $("quick-target-type-label"),
   sideProvider: $("side-provider"),
@@ -29,6 +36,9 @@ const els = {
   transportBadge: $("transport-badge"),
   textInput: $("text-input"),
   charCount: $("char-count"),
+  shortcutBtn: $("shortcut-btn"),
+  shortcutKeys: $("shortcut-keys"),
+  shortcutText: $("shortcut-text"),
   previewBtn: $("preview-btn"),
   sendBtn: $("send-btn"),
   sendBtnLabel: $("send-btn-label"),
@@ -95,6 +105,8 @@ const els = {
   saveTargetBtn: $("save-target-btn"),
   saveTargetLabel: $("save-target-label"),
   targetSaveStatus: $("target-save-status"),
+  targetHistoryBlock: $("target-history-block"),
+  targetHistoryChips: $("target-history-chips"),
   transportHttp: $("transport-http"),
   transportWs: $("transport-ws"),
   httpUrlField: $("http-url-field"),
@@ -164,6 +176,8 @@ const state = {
   pauseRequested: false,
   previewing: false,
   previewUrl: null,
+  quickSendShortcut: { ctrl: true, alt: false, shift: false, meta: false, code: "Enter" },
+  recordingShortcut: false,
   testSeq: 0,
   toastTimer: null,
   dirty: { tts: false, onebot: false, target: false },
@@ -554,6 +568,7 @@ function syncTargetInputsToDraft() {
     targetId: els.onebotTargetId.value.trim(),
     targetName: els.onebotTargetName.value.trim(),
   };
+  updateTargetHistoryHighlight();
 }
 
 function loadTargetInputs(type) {
@@ -632,6 +647,7 @@ function handleTargetTypeChange() {
     if (!state.targetDrafts.user.targetName) lookupPrivateNameNow();
   }
   markSectionDirty("target", els.targetSaveStatus);
+  renderTargetHistory();
 }
 
 function savedTargetOfType(type) {
@@ -645,6 +661,7 @@ function savedTargetOfType(type) {
 
 async function handleQuickTargetSwitch() {
   if (!state.config || state.switchingTarget || state.processing || state.queuePaused) return;
+  closeTargetHistoryMenu();
   const currentType = state.config.onebot.targetType === "user" ? "user" : "group";
   const nextType = currentType === "group" ? "user" : "group";
   const nextLabel = targetTypeLabel(nextType);
@@ -696,6 +713,154 @@ async function apiJson(url, options = {}) {
     throw error;
   }
   return data;
+}
+
+function targetHistoryFor(type) {
+  const list = state.config?.onebot?.targetHistory?.[type];
+  return Array.isArray(list) ? list : [];
+}
+
+function historyItemLabel(item, type) {
+  if (item.targetName) return item.targetName;
+  return type === "group" ? `群 ${item.targetId}` : `QQ ${item.targetId}`;
+}
+
+function renderTargetHistoryMenu() {
+  if (!els.targetHistoryBtn || !els.targetHistoryMenu) return;
+  const onebot = state.config?.onebot;
+  const group = targetHistoryFor("group");
+  const user = targetHistoryFor("user");
+  const hasAny = group.length + user.length > 0;
+  els.targetHistoryBtn.hidden = !hasAny;
+  if (!hasAny) {
+    closeTargetHistoryMenu();
+    return;
+  }
+  const currentType = onebot?.targetType === "user" ? "user" : "group";
+  const currentId = String(onebot?.targetId ?? "");
+  const renderItem = (item, type) => {
+    const current = type === currentType && item.targetId === currentId;
+    const label = historyItemLabel(item, type);
+    return (
+      `<button type="button" class="history-menu-item${current ? " is-current" : ""}" data-history-type="${escapeAttr(type)}" data-history-id="${escapeAttr(item.targetId)}" data-history-name="${escapeAttr(item.targetName || "")}" title="${escapeAttr(`${label}（${item.targetId}）`)}">` +
+      `<span class="history-menu-item-name">${escapeHtml(label)}</span>` +
+      `<span class="history-menu-item-id">${type === "group" ? "群" : "QQ"} ${escapeHtml(item.targetId)}</span>` +
+      `${current ? '<span class="history-menu-item-current">当前</span>' : ""}` +
+      `</button>`
+    );
+  };
+  els.historyMenuGroupColumn.hidden = group.length === 0;
+  els.historyMenuUserColumn.hidden = user.length === 0;
+  els.historyMenuGroupList.innerHTML = group.map((item) => renderItem(item, "group")).join("");
+  els.historyMenuUserList.innerHTML = user.map((item) => renderItem(item, "user")).join("");
+  els.historyMenuEmpty.hidden = hasAny;
+}
+
+function closeTargetHistoryMenu() {
+  if (!els.targetHistoryMenu) return;
+  els.targetHistoryMenu.hidden = true;
+  els.targetHistoryBtn?.setAttribute("aria-expanded", "false");
+}
+
+function handleTargetHistoryButtonClick() {
+  if (!state.config || state.switchingTarget || state.processing || state.queuePaused) return;
+  if (!els.targetHistoryMenu.hidden) {
+    closeTargetHistoryMenu();
+    return;
+  }
+  renderTargetHistoryMenu();
+  els.targetHistoryMenu.hidden = false;
+  els.targetHistoryBtn.setAttribute("aria-expanded", "true");
+}
+
+async function switchToHistoryTarget(type, targetId, targetName) {
+  if (!state.config || state.switchingTarget || state.processing || state.queuePaused) return;
+  closeTargetHistoryMenu();
+  state.switchingTarget = true;
+  setBusyControls();
+  try {
+    const data = await apiJson("/api/config", {
+      method: "PUT",
+      body: JSON.stringify({ onebot: { targetType: type, targetId, targetName } }),
+    });
+    applySavedConfig(data.config, "target");
+    showToast(`已切换到历史${targetTypeLabel(type)}：${targetDisplayName(data.config.onebot)}`);
+  } catch (error) {
+    showToast(error.message || "切换发送目标失败");
+  } finally {
+    state.switchingTarget = false;
+    setBusyControls();
+    renderTargetHistoryMenu();
+  }
+}
+
+async function handleTargetHistoryMenuClick(event) {
+  const button = event.target instanceof HTMLElement ? event.target.closest("[data-history-type]") : null;
+  if (!button) return;
+  const type = button.dataset.historyType === "user" ? "user" : "group";
+  const targetId = String(button.dataset.historyId ?? "");
+  const targetName = String(button.dataset.historyName ?? "");
+  if (!targetId) return;
+  const current = state.config?.onebot;
+  if (current?.targetType === type && current?.targetId === targetId) {
+    closeTargetHistoryMenu();
+    showToast(`当前已经是这个${targetTypeLabel(type)}目标`);
+    return;
+  }
+  await switchToHistoryTarget(type, targetId, targetName);
+}
+
+function renderTargetHistory() {
+  if (!els.targetHistoryBlock || !els.targetHistoryChips) return;
+  const type = state.activeTargetType === "user" ? "user" : "group";
+  const history = targetHistoryFor(type);
+  els.targetHistoryBlock.hidden = history.length === 0;
+  if (history.length === 0) {
+    els.targetHistoryChips.replaceChildren();
+    return;
+  }
+  const currentId = state.targetDrafts[type]?.targetId ?? "";
+  els.targetHistoryChips.innerHTML = history
+    .map((item) => {
+      const label = historyItemLabel(item, type);
+      const current = item.targetId === currentId;
+      const title = item.targetName ? `${item.targetName}（${item.targetId}）` : `${type === "group" ? "群" : "QQ"} ${item.targetId}`;
+      return `<button type="button" class="history-chip${current ? " is-current" : ""}" data-history-id="${escapeAttr(item.targetId)}" title="点击填入：${escapeAttr(title)}">${escapeHtml(label)}（${escapeHtml(item.targetId)}）</button>`;
+    })
+    .join("");
+}
+
+function updateTargetHistoryHighlight() {
+  if (!els.targetHistoryChips) return;
+  const type = state.activeTargetType === "user" ? "user" : "group";
+  const currentId = state.targetDrafts[type]?.targetId ?? "";
+  for (const chip of els.targetHistoryChips.querySelectorAll("[data-history-id]")) {
+    chip.classList.toggle("is-current", chip.dataset.historyId === currentId);
+  }
+}
+
+function handleTargetHistoryChipClick(event) {
+  const chip = event.target instanceof HTMLElement ? event.target.closest("[data-history-id]") : null;
+  if (!chip) return;
+  const type = state.activeTargetType === "user" ? "user" : "group";
+  const targetId = String(chip.dataset.historyId ?? "");
+  const item = targetHistoryFor(type).find((entry) => entry.targetId === targetId) ?? { targetId, targetName: "" };
+  if (!item.targetId) return;
+  syncTargetInputsToDraft();
+  state.targetDrafts[type] = { targetId: item.targetId, targetName: item.targetName || "" };
+  loadTargetInputs(type);
+  if (type === "group") {
+    els.groupSearch.value = "";
+    resetGroupSelect();
+  } else {
+    els.userSearch.value = "";
+    resetUserSelect();
+    if (!item.targetName) lookupPrivateNameNow();
+  }
+  markSectionDirty("target", els.targetSaveStatus);
+  renderTargetHistory();
+  updateTargetHistoryHighlight();
+  showToast(`已填入历史${targetTypeLabel(type)}：${historyItemLabel(item, type)}`);
 }
 
 function renderConfig() {
@@ -757,6 +922,7 @@ function renderConfig() {
   els.sideVoice.textContent = info.voice;
   els.sideVoice.title = info.voiceFull ?? "";
   els.sideSpeed.textContent = info.speed;
+  renderTargetHistoryMenu();
 }
 
 async function loadConfig() {
@@ -810,6 +976,7 @@ function setBusyControls() {
   // 队列处理中仍可点击发送把新内容加入队列；队列暂停时禁用发送按钮，等待用户选择重试或跳过。
   els.previewBtn.disabled = busy || state.queuePaused;
   els.quickTargetTypeBtn.disabled = busy || state.queuePaused || state.switchingTarget;
+  els.targetHistoryBtn.disabled = busy || state.queuePaused || state.switchingTarget;
   els.sendBtn.disabled = state.previewing || state.queuePaused;
   els.sendBtn.classList.toggle("is-busy", state.processing);
   const pausedTitle = state.pausedItemId
@@ -966,6 +1133,7 @@ function populateSettingsForm() {
   els.userSearch.value = "";
   resetGroupSelect();
   resetUserSelect();
+  renderTargetHistory();
 
   syncSecretUiFromConfig("onebot");
   resetDirtyState();
@@ -1155,6 +1323,7 @@ function applySavedConfig(config, section = null) {
     updateTargetTypeFields();
     if (state.groups.length > 0) fillGroupSelect();
     if (state.friends.length > 0) fillUserSelect();
+    renderTargetHistory();
   }
   renderConfig();
   syncSecretUiFromConfig(section);
@@ -1492,6 +1661,7 @@ function handleUserSelect() {
   markSectionDirty("target", els.targetSaveStatus);
   els.userSearch.value = "";
   fillUserSelect();
+  updateTargetHistoryHighlight();
   showToast(`已选择：${targetName}`);
 }
 
@@ -1510,6 +1680,7 @@ function handleGroupSelect() {
   markSectionDirty("target", els.targetSaveStatus);
   els.groupSearch.value = "";
   fillGroupSelect();
+  updateTargetHistoryHighlight();
   showToast(`已选择：${group?.groupName || `群 ${groupId}`}`);
 }
 
@@ -2056,12 +2227,187 @@ function handleTextInput() {
   }
 }
 
+const DEFAULT_QUICK_SEND_SHORTCUT = { ctrl: true, alt: false, shift: false, meta: false, code: "Enter" };
+const SHORTCUT_STORAGE_KEY = "ttsVoiceSender.quickSendShortcut";
+const MODIFIER_KEYS = new Set(["Control", "Shift", "Alt", "Meta", "CapsLock", "OS"]);
+
+function normalizeShortcutCombo(combo) {
+  if (!combo || typeof combo !== "object") return null;
+  const code = String(combo.code ?? "").trim();
+  const ctrl = Boolean(combo.ctrl);
+  const alt = Boolean(combo.alt);
+  const shift = Boolean(combo.shift);
+  const meta = Boolean(combo.meta);
+  if (!code || MODIFIER_KEYS.has(code)) return null;
+  // 至少需要 Ctrl / Alt / ⌘ 之一，避免普通输入按键被当成快捷键。
+  if (!ctrl && !alt && !meta) return null;
+  return { ctrl, alt, shift, meta, code };
+}
+
+function loadQuickSendShortcut() {
+  try {
+    const raw = localStorage.getItem(SHORTCUT_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_QUICK_SEND_SHORTCUT };
+    return normalizeShortcutCombo(JSON.parse(raw)) ?? { ...DEFAULT_QUICK_SEND_SHORTCUT };
+  } catch {
+    return { ...DEFAULT_QUICK_SEND_SHORTCUT };
+  }
+}
+
+function saveQuickSendShortcut(combo) {
+  try {
+    localStorage.setItem(SHORTCUT_STORAGE_KEY, JSON.stringify(combo));
+  } catch {
+    // 浏览器禁用本地存储时，快捷键仅在本次页面会话中生效。
+  }
+}
+
+function keyLabelFromCode(code) {
+  if (code === "Enter") return "Enter";
+  if (code === "NumpadEnter") return "Num Enter";
+  if (code === "Space") return "Space";
+  if (code === "Tab") return "Tab";
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit\d$/.test(code)) return code.slice(5);
+  if (/^Numpad\d$/.test(code)) return `Num ${code.slice(6)}`;
+  if (/^F\d{1,2}$/.test(code)) return code;
+  const punctuation = {
+    Minus: "-",
+    Equal: "=",
+    BracketLeft: "[",
+    BracketRight: "]",
+    Backslash: "\\",
+    Semicolon: ";",
+    Quote: "'",
+    Backquote: "`",
+    Comma: ",",
+    Period: ".",
+    Slash: "/",
+    IntlBackslash: "\\",
+    NumpadAdd: "Num +",
+    NumpadSubtract: "Num -",
+    NumpadMultiply: "Num *",
+    NumpadDivide: "Num /",
+    NumpadDecimal: "Num .",
+  };
+  if (punctuation[code]) return punctuation[code];
+  return code.replace(/^Key/, "").replace(/^Digit/, "");
+}
+
+function quickSendShortcutParts(combo = state.quickSendShortcut) {
+  const parts = [];
+  if (combo.ctrl) parts.push("Ctrl");
+  if (combo.alt) parts.push("Alt");
+  if (combo.shift) parts.push("Shift");
+  if (combo.meta) parts.push("⌘");
+  parts.push(keyLabelFromCode(combo.code));
+  return parts;
+}
+
+function quickSendShortcutText(combo = state.quickSendShortcut) {
+  return quickSendShortcutParts(combo).join(" + ");
+}
+
+function renderShortcutButton() {
+  if (!els.shortcutBtn) return;
+  if (state.recordingShortcut) {
+    els.shortcutBtn.classList.add("is-recording");
+    els.shortcutKeys.innerHTML = '<span class="shortcut-recording-tip">请按下新快捷键…</span>';
+    els.shortcutText.textContent = "Esc 取消 · Delete 恢复默认";
+    els.shortcutBtn.title = "请按下包含 Ctrl / Alt / ⌘ 的快捷键；Esc 取消，Delete 恢复默认";
+    els.shortcutBtn.setAttribute("aria-label", "正在录制快速发送快捷键");
+    return;
+  }
+  els.shortcutBtn.classList.remove("is-recording");
+  els.shortcutKeys.innerHTML = quickSendShortcutParts()
+    .map((part) => `<kbd>${escapeHtml(part)}</kbd>`)
+    .join('<span class="shortcut-plus">+</span>');
+  els.shortcutText.textContent = "快速发送";
+  const comboText = quickSendShortcutText();
+  els.shortcutBtn.title = `快速发送快捷键：${comboText}（点击自定义）`;
+  els.shortcutBtn.setAttribute("aria-label", `快速发送快捷键 ${comboText}，点击自定义`);
+}
+
+function startShortcutRecording() {
+  if (state.recordingShortcut) {
+    stopShortcutRecording();
+    return;
+  }
+  state.recordingShortcut = true;
+  els.textInput.blur();
+  renderShortcutButton();
+  els.shortcutBtn.focus();
+  showToast("请按下新的快捷键（需包含 Ctrl / Alt / ⌘）；Esc 取消，Delete 恢复默认");
+}
+
+function stopShortcutRecording({ focusInput = true } = {}) {
+  state.recordingShortcut = false;
+  renderShortcutButton();
+  if (focusInput) els.textInput.focus();
+}
+
+function handleShortcutCapture(event) {
+  if (!state.recordingShortcut) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.isComposing) return;
+  if (event.key === "Escape") {
+    stopShortcutRecording();
+    showToast("已取消自定义快捷键");
+    return;
+  }
+  if (MODIFIER_KEYS.has(event.key) || MODIFIER_KEYS.has(event.code)) return;
+  const plainDelete = (event.key === "Delete" || event.key === "Backspace") && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
+  if (plainDelete) {
+    state.quickSendShortcut = { ...DEFAULT_QUICK_SEND_SHORTCUT };
+    saveQuickSendShortcut(state.quickSendShortcut);
+    stopShortcutRecording();
+    showToast(`已恢复默认快捷键：${quickSendShortcutText()}`);
+    return;
+  }
+  const combo = normalizeShortcutCombo({
+    ctrl: event.ctrlKey,
+    alt: event.altKey,
+    shift: event.shiftKey,
+    meta: event.metaKey,
+    code: event.code || event.key,
+  });
+  if (!combo) {
+    showToast("快捷键至少需要包含 Ctrl / Alt / ⌘ 之一，请重新按下");
+    return;
+  }
+  state.quickSendShortcut = combo;
+  saveQuickSendShortcut(combo);
+  stopShortcutRecording();
+  showToast(`快速发送快捷键已设为：${quickSendShortcutText(combo)}`);
+}
+
+function cancelShortcutRecordingOnOutsideClick(event) {
+  if (!state.recordingShortcut) return;
+  const target = event.target;
+  if (target instanceof HTMLElement && target.closest("#shortcut-btn")) return;
+  stopShortcutRecording({ focusInput: false });
+}
+
+function matchesQuickSendShortcut(event) {
+  const combo = state.quickSendShortcut;
+  if (!combo) return false;
+  if (Boolean(event.ctrlKey) !== combo.ctrl) return false;
+  if (Boolean(event.altKey) !== combo.alt) return false;
+  if (Boolean(event.shiftKey) !== combo.shift) return false;
+  if (Boolean(event.metaKey) !== combo.meta) return false;
+  return (event.code || event.key) === combo.code;
+}
+
 function bindEvents() {
   els.openSettingsTop.addEventListener("click", openSettings);
   els.openSettingsSide.addEventListener("click", openSettings);
   els.targetBannerMain.addEventListener("click", openSettings);
   els.targetEditBtn.addEventListener("click", openSettings);
   els.quickTargetTypeBtn.addEventListener("click", handleQuickTargetSwitch);
+  els.targetHistoryBtn.addEventListener("click", handleTargetHistoryButtonClick);
+  els.targetHistoryMenu.addEventListener("click", handleTargetHistoryMenuClick);
+  els.targetHistoryChips.addEventListener("click", handleTargetHistoryChipClick);
   els.queueRetryBtn.addEventListener("click", handleQueueRetry);
   els.queueSkipBtn.addEventListener("click", handleQueueSkip);
   els.queuePauseBtn.addEventListener("click", handleQueuePauseClick);
@@ -2074,9 +2420,20 @@ function bindEvents() {
   els.settingsModal.addEventListener("click", (event) => {
     if (event.target === els.settingsModal) handleCancelAndClose();
   });
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !els.settingsModal.hidden) handleCancelAndClose();
+  document.addEventListener("click", (event) => {
+    if (els.targetHistoryMenu.hidden) return;
+    const target = event.target;
+    if (target instanceof Node && els.targetBanner.contains(target)) return;
+    closeTargetHistoryMenu();
   });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    if (!els.targetHistoryMenu.hidden) closeTargetHistoryMenu();
+    if (!els.settingsModal.hidden) handleCancelAndClose();
+  });
+  document.addEventListener("keydown", handleShortcutCapture, true);
+  document.addEventListener("pointerdown", cancelShortcutRecordingOnOutsideClick, true);
+  els.shortcutBtn.addEventListener("click", startShortcutRecording);
 
   els.settingsForm.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -2135,7 +2492,8 @@ function bindEvents() {
 
   els.textInput.addEventListener("input", handleTextInput);
   els.textInput.addEventListener("keydown", (event) => {
-    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+    if (state.recordingShortcut || event.isComposing) return;
+    if (matchesQuickSendShortcut(event)) {
       event.preventDefault();
       handleSend();
     }
@@ -2147,6 +2505,8 @@ function bindEvents() {
 
 async function init() {
   bindEvents();
+  state.quickSendShortcut = loadQuickSendShortcut();
+  renderShortcutButton();
   updateCharCount();
   renderQueue();
   try {
