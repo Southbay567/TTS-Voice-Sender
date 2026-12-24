@@ -1,0 +1,313 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { ConfigStore, defaultConfig, mergeConfig, publicConfig } from "../src/config.mjs";
+import { AppError } from "../src/errors.mjs";
+import { PROVIDER_CATALOG, providerIds } from "../src/providers/catalog.mjs";
+
+function tempConfigPath() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tts-sender-config-"));
+  return { dir, file: path.join(dir, "config.json") };
+}
+
+test("默认配置包含 15 家语音服务，默认使用 FishAudio 与 WAV", () => {
+  const config = defaultConfig();
+  assert.equal(config.tts.provider, "fishaudio");
+  assert.equal(Object.keys(config.tts.providers).length, 15);
+  assert.deepEqual(Object.keys(config.tts.providers).sort(), [...providerIds()].sort());
+  assert.equal(config.tts.providers.fishaudio.format, "wav");
+  assert.equal(config.tts.providers.fishaudio.model, "s3-pro-free");
+  assert.equal(config.tts.providers.edge.format, "mp3");
+  assert.equal(PROVIDER_CATALOG.length, 15);
+});
+
+test("旧版 fish 配置会自动迁移到 tts.providers.fishaudio", () => {
+  const legacy = {
+    fish: {
+      baseUrl: "https://api.fish.audio",
+      proxyUrl: "",
+      apiKey: "legacy-fish-key",
+      referenceId: "legacy-ref",
+      model: "s2.1-pro",
+      format: "mp3",
+      speed: 1.2,
+      volume: 2,
+    },
+    onebot: {
+      transport: "http",
+      httpUrl: "http://127.0.0.1:3000",
+      targetType: "user",
+      targetId: "480227640",
+      targetName: "小忆",
+      targets: {
+        group: { targetId: "195946408", targetName: "测试群" },
+        user: { targetId: "480227640", targetName: "小忆" },
+      },
+    },
+  };
+  const migrated = mergeConfig(defaultConfig(), legacy);
+  assert.equal(migrated.tts.provider, "fishaudio");
+  assert.equal(migrated.tts.providers.fishaudio.apiKey, "legacy-fish-key");
+  assert.equal(migrated.tts.providers.fishaudio.referenceId, "legacy-ref");
+  assert.equal(migrated.tts.providers.fishaudio.model, "s2.1-pro");
+  assert.equal(migrated.tts.providers.fishaudio.format, "mp3");
+  assert.equal(migrated.tts.providers.fishaudio.speed, 1.2);
+  assert.equal(migrated.tts.providers.fishaudio.volume, 2);
+  assert.equal(migrated.tts.providers.fishaudio.timeoutSec, 60);
+  assert.equal(migrated.onebot.targetId, "480227640");
+  assert.equal(migrated.onebot.targets.group.targetId, "195946408");
+
+  const view = publicConfig(migrated);
+  assert.equal(view.tts.provider, "fishaudio");
+  assert.equal(view.tts.providers.fishaudio.hasApiKey, true);
+  assert.equal(view.tts.providers.fishaudio.apiKey, undefined);
+  assert.equal(view.tts.ready, true);
+});
+
+test("ConfigStore 保存密钥并在公开视图中隐藏", () => {
+  const { dir, file } = tempConfigPath();
+  try {
+    const store = new ConfigStore(file);
+    store.load();
+    assert.equal(store.get().tts.providers.fishaudio.format, "wav");
+    assert.equal(publicConfig(store.get()).ready, false);
+
+    const saved = store.savePatch({
+      tts: {
+        provider: "fishaudio",
+        providers: {
+          fishaudio: {
+            apiKey: "fish-secret",
+            referenceId: "voice-ref",
+            model: "s3-pro",
+            speed: 1.1,
+          },
+        },
+      },
+      onebot: {
+        transport: "http",
+        httpUrl: "http://127.0.0.1:3000/",
+        accessToken: "onebot-secret",
+        targetType: "group",
+        targetId: "123456",
+        targetName: "测试群",
+      },
+    });
+    assert.equal(saved.tts.providers.fishaudio.apiKey, "fish-secret");
+    assert.equal(saved.onebot.accessToken, "onebot-secret");
+
+    const view = publicConfig(saved);
+    assert.equal(view.ready, true);
+    assert.equal(view.tts.ready, true);
+    assert.equal(view.tts.providers.fishaudio.hasApiKey, true);
+    assert.equal(view.tts.providers.fishaudio.apiKey, undefined);
+    assert.equal(view.tts.providers.openai.hasApiKey, false);
+    assert.equal(view.onebot.hasAccessToken, true);
+    assert.equal(view.onebot.accessToken, undefined);
+    assert.deepEqual(view.missing, []);
+
+    const reloaded = new ConfigStore(file);
+    reloaded.load();
+    assert.equal(reloaded.get().tts.providers.fishaudio.apiKey, "fish-secret");
+    assert.equal(reloaded.get().onebot.targetName, "测试群");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("空密钥不会覆盖已保存密钥，clearApiKey 可以清除", () => {
+  const initial = mergeConfig(defaultConfig(), {
+    tts: { provider: "fishaudio", providers: { fishaudio: { apiKey: "keep-me", referenceId: "ref" } } },
+    onebot: { accessToken: "keep-token" },
+  });
+  const kept = mergeConfig(initial, {
+    tts: { providers: { fishaudio: { apiKey: "", referenceId: "ref-2" } } },
+    onebot: { accessToken: "", targetId: "88" },
+  });
+  assert.equal(kept.tts.providers.fishaudio.apiKey, "keep-me");
+  assert.equal(kept.onebot.accessToken, "keep-token");
+  assert.equal(kept.tts.providers.fishaudio.referenceId, "ref-2");
+
+  const cleared = mergeConfig(kept, {
+    tts: { providers: { fishaudio: { clearApiKey: true } } },
+    onebot: { clearAccessToken: true },
+  });
+  assert.equal(cleared.tts.providers.fishaudio.apiKey, "");
+  assert.equal(cleared.onebot.accessToken, "");
+  assert.equal(publicConfig(cleared).tts.ready, false);
+});
+
+test("切换语音服务不会互相覆盖各家的配置", () => {
+  const openaiSaved = mergeConfig(defaultConfig(), {
+    tts: {
+      provider: "openai",
+      providers: {
+        openai: { apiKey: "oai-key", model: "gpt-4o-mini-tts", voice: "coral", format: "mp3" },
+        fishaudio: { apiKey: "fish-key", referenceId: "ref-1" },
+      },
+    },
+  });
+  assert.equal(openaiSaved.tts.provider, "openai");
+  assert.equal(openaiSaved.tts.providers.openai.apiKey, "oai-key");
+  assert.equal(openaiSaved.tts.providers.openai.voice, "coral");
+  assert.equal(openaiSaved.tts.providers.fishaudio.apiKey, "fish-key");
+
+  const view = publicConfig(openaiSaved);
+  assert.equal(view.tts.provider, "openai");
+  assert.equal(view.tts.ready, true);
+  assert.equal(view.tts.providers.openai.hasApiKey, true);
+  assert.equal(view.tts.providers.fishaudio.hasApiKey, true);
+
+  const switched = mergeConfig(openaiSaved, { tts: { provider: "fishaudio" } });
+  assert.equal(switched.tts.provider, "fishaudio");
+  assert.equal(switched.tts.providers.openai.apiKey, "oai-key");
+  assert.equal(switched.tts.providers.openai.voice, "coral");
+  assert.equal(switched.tts.providers.fishaudio.apiKey, "fish-key");
+});
+
+test("缺少必填项时 publicConfig 会列出当前服务的缺失项", () => {
+  const noKey = mergeConfig(defaultConfig(), { tts: { provider: "openai" } });
+  const view = publicConfig(noKey);
+  assert.equal(view.tts.ready, false);
+  assert.ok(view.tts.missing.some((item) => item.includes("OpenAI API Key")));
+
+  const edge = mergeConfig(defaultConfig(), { tts: { provider: "edge" } });
+  assert.equal(publicConfig(edge).tts.ready, true);
+
+  const volc = publicConfig(mergeConfig(defaultConfig(), { tts: { provider: "volcengine" } }));
+  assert.ok(volc.tts.missing.some((item) => item.includes("AppID")));
+  assert.ok(volc.tts.missing.some((item) => item.includes("Access Token")));
+  assert.ok(volc.tts.missing.some((item) => item.includes("voice_type")));
+});
+
+test("目标 ID 改变时清空旧的显示名称", () => {
+  const initial = mergeConfig(defaultConfig(), {
+    onebot: { targetId: "111", targetName: "旧群" },
+  });
+  const changed = mergeConfig(initial, { onebot: { targetId: "222" } });
+  assert.equal(changed.onebot.targetName, "");
+
+  // 前端表单会把旧名称一起提交；ID 变化而名称没变时仍应清空旧名称。
+  const changedWithForm = mergeConfig(initial, {
+    onebot: { targetId: "333", targetName: "旧群" },
+  });
+  assert.equal(changedWithForm.onebot.targetName, "");
+
+  // 从群列表选择了新群，同时提交了新名称，应保留新名称。
+  const selectedNew = mergeConfig(initial, {
+    onebot: { targetId: "444", targetName: "新群" },
+  });
+  assert.equal(selectedNew.onebot.targetName, "新群");
+});
+
+test("群聊和私聊目标分开保存，切换类型不会互相覆盖", () => {
+  const groupSaved = mergeConfig(defaultConfig(), {
+    onebot: { targetType: "group", targetId: "111", targetName: "测试群" },
+  });
+  assert.equal(groupSaved.onebot.targets.group.targetId, "111");
+  assert.equal(groupSaved.onebot.targets.user.targetId, "");
+
+  const userSaved = mergeConfig(groupSaved, {
+    onebot: { targetType: "user", targetId: "222", targetName: "测试好友" },
+  });
+  assert.equal(userSaved.onebot.targetType, "user");
+  assert.equal(userSaved.onebot.targetId, "222");
+  assert.equal(userSaved.onebot.targets.group.targetId, "111");
+  assert.equal(userSaved.onebot.targets.user.targetId, "222");
+
+  const backToGroup = mergeConfig(userSaved, { onebot: { targetType: "group" } });
+  assert.equal(backToGroup.onebot.targetType, "group");
+  assert.equal(backToGroup.onebot.targetId, "111");
+  assert.equal(backToGroup.onebot.targets.user.targetId, "222");
+
+  const view = publicConfig(backToGroup);
+  assert.equal(view.onebot.targets.group.targetId, "111");
+  assert.equal(view.onebot.targets.user.targetId, "222");
+});
+
+test("语音、OneBot、目标三个分区可以分别保存", () => {
+  const { dir, file } = tempConfigPath();
+  try {
+    const store = new ConfigStore(file);
+    store.load();
+
+    store.savePatch({
+      tts: {
+        provider: "fishaudio",
+        providers: { fishaudio: { apiKey: "fish-key", referenceId: "voice-ref", model: "s3-pro", format: "wav" } },
+      },
+    });
+    assert.equal(store.get().tts.providers.fishaudio.apiKey, "fish-key");
+    assert.equal(store.get().onebot.targetId, "");
+    assert.equal(publicConfig(store.get()).ready, false);
+
+    store.savePatch({ onebot: { transport: "http", httpUrl: "http://127.0.0.1:3000" } });
+    assert.equal(store.get().tts.providers.fishaudio.apiKey, "fish-key");
+    assert.equal(store.get().onebot.httpUrl, "http://127.0.0.1:3000");
+    assert.equal(publicConfig(store.get()).ready, false);
+
+    store.savePatch({ onebot: { targetType: "group", targetId: "123456", targetName: "测试群" } });
+    assert.equal(store.get().tts.providers.fishaudio.apiKey, "fish-key");
+    assert.equal(publicConfig(store.get()).ready, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("各服务的代理地址支持 HTTP/HTTPS 和认证信息", () => {
+  const merged = mergeConfig(defaultConfig(), {
+    tts: { providers: { fishaudio: { proxyUrl: "http://user:pass@127.0.0.1:7890/" } } },
+  });
+  assert.equal(merged.tts.providers.fishaudio.proxyUrl, "http://user:pass@127.0.0.1:7890");
+  assert.equal(publicConfig(merged).tts.providers.fishaudio.proxyUrl, "http://user:pass@127.0.0.1:7890");
+
+  const openai = mergeConfig(defaultConfig(), {
+    tts: { providers: { openai: { proxyUrl: "https://proxy.example.com:8443" } } },
+  });
+  assert.equal(openai.tts.providers.openai.proxyUrl, "https://proxy.example.com:8443");
+
+  assert.throws(
+    () => mergeConfig(defaultConfig(), { tts: { providers: { fishaudio: { proxyUrl: "socks5://127.0.0.1:7890" } } } }),
+    (error) => error instanceof AppError && error.code === "INVALID_CONFIG",
+  );
+});
+
+test("配置校验会拒绝非法 URL、范围、选项、服务和目标 ID", () => {
+  assert.throws(
+    () => mergeConfig(defaultConfig(), { tts: { providers: { fishaudio: { baseUrl: "ftp://example.com" } } } }),
+    (error) => error instanceof AppError && error.code === "INVALID_CONFIG",
+  );
+  assert.throws(
+    () => mergeConfig(defaultConfig(), { tts: { providers: { fishaudio: { speed: 3 } } } }),
+    (error) => error instanceof AppError && error.code === "INVALID_CONFIG",
+  );
+  assert.throws(
+    () => mergeConfig(defaultConfig(), { tts: { providers: { fishaudio: { format: "aac" } } } }),
+    (error) => error instanceof AppError && error.code === "INVALID_CONFIG",
+  );
+  assert.throws(
+    () => mergeConfig(defaultConfig(), { tts: { provider: "unknown-tts" } }),
+    (error) => error instanceof AppError && error.code === "INVALID_CONFIG",
+  );
+  assert.throws(
+    () => mergeConfig(defaultConfig(), { tts: { providers: { openai: { format: "flac" } } } }),
+    (error) => error instanceof AppError && error.code === "INVALID_CONFIG",
+  );
+  assert.throws(
+    () => mergeConfig(defaultConfig(), { tts: { providers: { elevenlabs: { stability: 2 } } } }),
+    (error) => error instanceof AppError && error.code === "INVALID_CONFIG",
+  );
+  assert.throws(
+    () => mergeConfig(defaultConfig(), { onebot: { targetId: "abc" } }),
+    (error) => error instanceof AppError && error.code === "INVALID_CONFIG",
+  );
+  assert.throws(
+    () => mergeConfig(defaultConfig(), { onebot: { transport: "grpc" } }),
+    (error) => error instanceof AppError && error.code === "INVALID_CONFIG",
+  );
+
+  const emptyOptional = mergeConfig(defaultConfig(), { tts: { providers: { elevenlabs: { stability: "" } } } });
+  assert.equal(emptyOptional.tts.providers.elevenlabs.stability, "");
+});

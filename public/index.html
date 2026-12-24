@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f7fb">
+  <title>TTS Voice Sender · OneBot v11</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="ambient ambient-one" aria-hidden="true"></div>
+  <div class="ambient ambient-two" aria-hidden="true"></div>
+
+  <div class="shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="TTS Voice Sender 首页">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 48 48" role="img">
+            <rect x="8" y="20" width="5" height="8" rx="2.5" fill="currentColor" opacity=".68"/>
+            <rect x="16" y="14" width="5" height="20" rx="2.5" fill="currentColor" opacity=".86"/>
+            <rect x="24" y="9" width="5" height="30" rx="2.5" fill="currentColor"/>
+            <rect x="32" y="15" width="5" height="18" rx="2.5" fill="currentColor" opacity=".86"/>
+            <rect x="40" y="20" width="4" height="8" rx="2" fill="currentColor" opacity=".68"/>
+          </svg>
+        </span>
+        <span class="brand-copy">
+          <span class="brand-name">TTS Voice Sender</span>
+          <span class="brand-sub">多 TTS 服务 × OneBot v11</span>
+        </span>
+      </a>
+
+      <div class="topbar-actions">
+        <div class="status-pills" aria-live="polite">
+          <span class="status-pill" id="tts-status" data-state="idle">
+            <span class="status-dot"></span>
+            <span id="tts-status-text">TTS 未配置</span>
+          </span>
+          <span class="status-pill" id="onebot-status" data-state="idle">
+            <span class="status-dot"></span>
+            <span id="onebot-status-text">OneBot 未检测</span>
+          </span>
+        </div>
+        <button class="button ghost compact" id="open-settings-top" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6Zm8.1 4.7v-1.8l-2.2-.7a7.7 7.7 0 0 0-.7-1.7l1.1-2-1.3-1.3-2 1.1a7.7 7.7 0 0 0-1.7-.7l-.7-2.2h-1.8l-.7 2.2a7.7 7.7 0 0 0-1.7.7l-2-1.1-1.3 1.3 1.1 2a7.7 7.7 0 0 0-.7 1.7l-2.2.7v1.8l2.2.7c.2.6.4 1.2.7 1.7l-1.1 2 1.3 1.3 2-1.1c.5.3 1.1.5 1.7.7l.7 2.2h1.8l.7-2.2c.6-.2 1.2-.4 1.7-.7l2 1.1 1.3-1.3-1.1-2c.3-.5.5-1.1.7-1.7l2.2-.7Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+          设置
+        </button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="card compose-card" aria-labelledby="compose-title">
+        <div class="compose-head">
+          <div>
+            <span class="eyebrow">输入文字，一键成声</span>
+            <h1 id="compose-title">今天想让 TA 说什么？</h1>
+            <p class="lead" id="compose-lead">点击确认后，会自动请求所选语音服务合成语音，再通过 OneBot 发到指定会话。</p>
+          </div>
+          <span class="wave-decoration" aria-hidden="true">
+            <i></i><i></i><i></i><i></i><i></i>
+          </span>
+        </div>
+
+        <div class="target-banner" id="target-banner">
+          <button class="target-main" id="target-banner-main" type="button" title="修改发送目标">
+            <span class="target-icon" id="target-banner-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M4.5 6.5h15v9.2h-8.1L7.2 19v-3.3H4.5V6.5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8.2 10.3h7.6M8.2 13h4.9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            </span>
+            <span class="target-copy">
+              <span class="target-kicker" id="target-banner-kicker">发送目标未设置</span>
+              <span class="target-title" id="target-banner-title">点击这里设置群聊目标</span>
+              <span class="target-subtitle" id="target-banner-subtitle">设置一次后，之后只需输入文字并确认</span>
+            </span>
+          </button>
+          <div class="target-actions">
+            <button class="target-switch" id="quick-target-type-btn" type="button" title="切换到私聊" aria-label="切换到私聊">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.2 7h10.6m0 0-3.1-3.1M17.8 7l-3.1 3.1M16.8 17H6.2m0 0 3.1 3.1M6.2 17l3.1-3.1" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span id="quick-target-type-label">切换到私聊</span>
+            </button>
+            <button class="target-edit" id="target-edit-btn" type="button" title="修改发送目标">修改</button>
+          </div>
+        </div>
+
+        <div class="editor-wrap">
+          <label class="sr-only" for="text-input">要合成并发送的文字</label>
+          <textarea id="text-input" maxlength="100" spellcheck="false" placeholder="例如：大家晚上好，今天也辛苦啦。&#10;支持多行文字，所选语音服务会把它合成一段语音。"></textarea>
+          <div class="editor-meta">
+            <span id="char-count">0 / 100</span>
+            <span><kbd>Ctrl</kbd> + <kbd>Enter</kbd> 快速发送</span>
+          </div>
+        </div>
+
+        <ol class="progress-steps" id="progress-steps" aria-label="发送进度">
+          <li id="step-input" data-state="idle"><span class="step-number">1</span><span>文字就绪</span></li>
+          <li id="step-synth" data-state="idle"><span class="step-number">2</span><span>语音合成</span></li>
+          <li id="step-send" data-state="idle"><span class="step-number">3</span><span>OneBot 发送</span></li>
+        </ol>
+
+        <div class="compose-actions">
+          <button class="button secondary" id="preview-btn" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10v4h3l4 3V7l-4 3H5Zm10.2-1.5a5 5 0 0 1 0 7M17.8 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            仅试听
+          </button>
+          <button class="button primary send-button" id="send-btn" type="button">
+            <span class="send-button-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="m4.2 5.2 15.6 6.8-15.6 6.8 2.1-5.3 7.2-1.5-7.2-1.5-2.1-5.3Z" fill="currentColor"/></svg>
+            </span>
+            <span id="send-btn-label">确认并发送语音</span>
+          </button>
+        </div>
+
+        <div class="feedback" id="feedback" role="status" aria-live="polite" hidden>
+          <span class="feedback-icon" id="feedback-icon" aria-hidden="true"></span>
+          <div class="feedback-copy">
+            <strong id="feedback-title"></strong>
+            <span id="feedback-message"></span>
+          </div>
+        </div>
+
+        <div class="preview-box" id="preview-box" hidden>
+          <div class="preview-head">
+            <div>
+              <span class="preview-kicker">语音试听</span>
+              <span class="preview-meta" id="preview-meta">仅在本机播放，不会发送到 QQ</span>
+            </div>
+            <button class="icon-button" id="preview-close" type="button" aria-label="关闭试听">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+          <audio id="preview-audio" controls preload="metadata"></audio>
+        </div>
+      </section>
+
+      <aside class="side-column">
+        <section class="card target-card" aria-labelledby="side-target-heading">
+          <div class="card-title-row">
+            <div>
+              <span class="eyebrow">当前配置</span>
+              <h2 id="side-target-heading">发送到</h2>
+            </div>
+            <span class="mini-badge" id="transport-badge">HTTP</span>
+          </div>
+
+          <div class="destination-block">
+            <span class="destination-icon" id="side-target-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M4.5 6.5h15v9.2h-8.1L7.2 19v-3.3H4.5V6.5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+            </span>
+            <div>
+              <span class="destination-type" id="side-target-type">群聊未设置</span>
+              <strong id="side-target-name">请先完成设置</strong>
+              <span class="destination-id" id="side-target-id">尚未选择目标群</span>
+            </div>
+          </div>
+
+          <dl class="config-list">
+            <div>
+              <dt>语音服务</dt>
+              <dd id="side-provider">—</dd>
+            </div>
+            <div>
+              <dt>模型</dt>
+              <dd id="side-model">—</dd>
+            </div>
+            <div>
+              <dt>音频格式</dt>
+              <dd id="side-format">WAV</dd>
+            </div>
+            <div>
+              <dt>音色</dt>
+              <dd id="side-voice">未填写</dd>
+            </div>
+            <div>
+              <dt>语速</dt>
+              <dd id="side-speed">—</dd>
+            </div>
+          </dl>
+
+          <button class="button soft full" id="open-settings-side" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M8 14v6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            修改连接与目标
+          </button>
+        </section>
+
+        <section class="card flow-card" aria-labelledby="flow-heading">
+          <span class="eyebrow">工作流程</span>
+          <h2 id="flow-heading">三步自动完成</h2>
+          <ol class="flow-list">
+            <li>
+              <span class="flow-number">01</span>
+              <div><strong>输入文字</strong><span>支持多行，最多 100 字</span></div>
+            </li>
+            <li>
+              <span class="flow-number">02</span>
+              <div><strong>语音合成</strong><span>15 家 TTS 服务可选，默认 WAV</span></div>
+            </li>
+            <li>
+              <span class="flow-number">03</span>
+              <div><strong>OneBot 发送</strong><span>以语音条发到固定会话</span></div>
+            </li>
+          </ol>
+          <p class="privacy-note">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V8a5 5 0 0 1 10 0v2m-11 0h12v9H6v-9Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+            <span>密钥只保存在本机 <code>data/config.json</code>，服务仅监听 <code>127.0.0.1</code>。</span>
+          </p>
+        </section>
+      </aside>
+    </main>
+
+    <footer class="footer">
+      <span>TTS Voice Sender 1.0.0</span>
+      <span>需要 Node.js 22+ · OneBot 协议端由你自行运行</span>
+    </footer>
+  </div>
+
+  <div class="modal-backdrop" id="settings-modal" hidden>
+    <section class="modal-panel" id="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <header class="modal-header">
+        <div>
+          <span class="eyebrow">每个分区可单独保存，保存后立即生效</span>
+          <h2 id="settings-title">连接与发送设置</h2>
+        </div>
+        <button class="icon-button" id="settings-close" type="button" aria-label="关闭设置">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+      </header>
+
+      <form id="settings-form" novalidate>
+        <div class="modal-body">
+          <section class="settings-section" id="tts-settings-section">
+            <div class="section-heading">
+              <span class="section-number">1</span>
+              <div>
+                <h3>语音合成服务</h3>
+                <p>选择 TTS 提供商并填写对应配置，用于把文字合成为语音（默认 WAV）。</p>
+              </div>
+            </div>
+
+            <div class="provider-picker">
+              <div class="provider-picker-head">
+                <span class="field-label">提供商</span>
+                <span class="provider-count" id="provider-count"></span>
+              </div>
+              <div class="provider-grid" id="provider-grid" role="radiogroup" aria-label="语音合成提供商"></div>
+            </div>
+
+            <div class="provider-summary" id="provider-summary">
+              <span class="provider-logo" id="provider-summary-logo" aria-hidden="true"></span>
+              <div class="provider-summary-copy">
+                <strong id="provider-summary-name"></strong>
+                <span id="provider-summary-desc"></span>
+              </div>
+              <a class="provider-docs-link" id="provider-docs-link" target="_blank" rel="noreferrer"></a>
+            </div>
+
+            <div class="field-grid provider-fields" id="provider-fields"></div>
+
+            <details class="advanced-details" id="provider-advanced" hidden>
+              <summary>高级设置（API 地址 / 代理 / 超时）</summary>
+              <div class="field-grid" id="provider-advanced-fields"></div>
+            </details>
+
+            <div class="section-save-row tts-action-row">
+              <div class="tts-test-group">
+                <button class="button soft compact" id="test-tts-btn" type="button" title="使用当前填写内容生成一小段测试语音，不会自动保存，也不会发送到 QQ">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 9.2 17 19 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  <span id="test-tts-label">测试连接</span>
+                </button>
+                <span class="test-result" id="tts-test-result" aria-live="polite"></span>
+              </div>
+              <span class="section-save-status" id="tts-save-status" aria-live="polite"></span>
+              <button class="button primary compact" id="save-tts-btn" type="button">
+                <span id="save-tts-label">保存语音设置</span>
+              </button>
+            </div>
+          </section>
+
+          <section class="settings-section" id="onebot-settings-section">
+            <div class="section-heading">
+              <span class="section-number">2</span>
+              <div>
+                <h3>OneBot v11</h3>
+                <p>只负责连接，不需要在这里安装或启动 OneBot 协议端。</p>
+              </div>
+            </div>
+
+            <fieldset class="field span-2 segmented-fieldset">
+              <legend class="field-label">连接方式</legend>
+              <div class="segmented">
+                <label><input type="radio" name="transport" id="transport-http" value="http"><span>HTTP API</span></label>
+                <label><input type="radio" name="transport" id="transport-ws" value="ws"><span>正向 WebSocket</span></label>
+              </div>
+              <span class="field-help">HTTP 默认 <code>http://127.0.0.1:3000</code>；正向 WS 默认 <code>ws://127.0.0.1:3001</code>。按 OneBot 实际端口填写。</span>
+            </fieldset>
+
+            <div class="field-grid">
+              <label class="field span-2" id="http-url-field" for="onebot-http-url">
+                <span class="field-label">OneBot HTTP 地址</span>
+                <input id="onebot-http-url" type="url" autocomplete="off" placeholder="http://127.0.0.1:3000">
+                <span class="field-help">填服务根地址，不要带 <code>/send_group_msg</code>。</span>
+              </label>
+
+              <label class="field span-2" id="ws-url-field" for="onebot-ws-url" hidden>
+                <span class="field-label">OneBot 正向 WebSocket 地址</span>
+                <input id="onebot-ws-url" type="url" autocomplete="off" placeholder="ws://127.0.0.1:3001">
+                <span class="field-help">这里填 OneBot 的「正向 WebSocket 服务端」地址（本工具作为客户端连接）。不要填「反向 WebSocket 客户端」的目标地址，否则两边都是客户端，无法连接。</span>
+              </label>
+
+              <div class="field span-2">
+                <label class="field-label" for="onebot-token">Access Token <em class="saved-note" id="token-saved-note" hidden>已保存</em></label>
+                <input id="onebot-token" type="password" autocomplete="off" placeholder="没有设置 Token 可留空">
+                <span class="field-help">与 OneBot 网络配置中的 Access Token 保持一致。</span>
+                <label class="check-line" id="token-clear-row" hidden>
+                  <input id="clear-onebot-token" type="checkbox">
+                  <span>清除已保存的 Access Token</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="test-row">
+              <button class="button soft" id="test-onebot-btn" type="button">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 9.2 17 19 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                保存并测试 OneBot
+              </button>
+              <span class="test-result" id="onebot-test-result" aria-live="polite"></span>
+            </div>
+
+            <div class="section-save-row">
+              <span class="section-save-status" id="onebot-save-status" aria-live="polite"></span>
+              <button class="button primary compact" id="save-onebot-btn" type="button">
+                <span id="save-onebot-label">保存 OneBot 设置</span>
+              </button>
+            </div>
+          </section>
+
+          <section class="settings-section" id="target-settings-section">
+            <div class="section-heading">
+              <span class="section-number">3</span>
+              <div>
+                <h3>固定发送目标</h3>
+                <p>确认发送时，语音会发到这里设置的会话。</p>
+              </div>
+            </div>
+
+            <fieldset class="field span-2 segmented-fieldset">
+              <legend class="field-label">会话类型</legend>
+              <div class="segmented">
+                <label><input type="radio" name="target-type" id="target-group-radio" value="group"><span>群聊</span></label>
+                <label><input type="radio" name="target-type" id="target-user-radio" value="user"><span>私聊</span></label>
+              </div>
+            </fieldset>
+
+            <div class="field-grid">
+              <div class="field span-2" id="group-picker-row">
+                <span class="field-label">从 OneBot 读取群列表 <small>（可选）</small></span>
+                <div class="group-search-row" id="group-search-row" hidden>
+                  <input id="group-search" type="search" autocomplete="off" placeholder="输入群名或群号搜索" aria-label="搜索群聊">
+                  <span class="group-search-count" id="group-search-count" aria-live="polite"></span>
+                </div>
+                <div class="inline-controls">
+                  <select id="group-select" aria-label="选择群聊">
+                    <option value="">先点击右侧按钮读取群列表</option>
+                  </select>
+                  <button class="button soft" id="load-groups-btn" type="button">保存并读取</button>
+                </div>
+                <span class="field-help">也可以不读取，直接在下面手动填写群号。</span>
+              </div>
+
+              <div class="field span-2" id="user-picker-row" hidden>
+                <span class="field-label">从 OneBot 读取私聊列表 <small>（可选）</small></span>
+                <div class="group-search-row" id="user-search-row" hidden>
+                  <input id="user-search" type="search" autocomplete="off" placeholder="输入 QQ 号或昵称搜索" aria-label="搜索私聊">
+                  <span class="group-search-count" id="user-search-count" aria-live="polite"></span>
+                </div>
+                <div class="inline-controls">
+                  <select id="user-select" aria-label="选择私聊">
+                    <option value="">先点击右侧按钮读取私聊列表</option>
+                  </select>
+                  <button class="button soft" id="load-users-btn" type="button">保存并读取</button>
+                </div>
+                <span class="field-help">也可以不读取，直接在下面手动填写 QQ 号。</span>
+              </div>
+
+              <label class="field" for="onebot-target-id">
+                <span class="field-label" id="target-id-label">群号</span>
+                <input id="onebot-target-id" type="text" inputmode="numeric" autocomplete="off" placeholder="例如：123456789">
+              </label>
+
+              <label class="field" for="onebot-target-name">
+                <span class="field-label">会话名称 <small>（仅用于界面显示，可留空）</small></span>
+                <input id="onebot-target-name" type="text" autocomplete="off" placeholder="例如：测试群">
+              </label>
+            </div>
+
+            <p class="record-note">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Zm-7 8a7 7 0 0 0 14 0M12 18v3m-3 0h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+              <span>发送格式：OneBot <code>record</code> 语音段，内容为 <code>base64://…</code> 音频数据（默认 WAV），由 OneBot 协议端自动转成 QQ 语音条。</span>
+            </p>
+
+            <div class="section-save-row">
+              <span class="section-save-status" id="target-save-status" aria-live="polite"></span>
+              <button class="button primary compact" id="save-target-btn" type="button">
+                <span id="save-target-label">保存发送目标</span>
+              </button>
+            </div>
+          </section>
+        </div>
+
+        <footer class="modal-footer">
+          <span class="modal-footer-hint">保存并关闭会保存已修改的分区；取消并关闭会丢弃未保存修改</span>
+          <button class="button ghost" id="cancel-close-settings" type="button">取消并关闭</button>
+          <button class="button primary" id="save-close-settings" type="button">
+            <span id="save-close-label">保存并关闭</span>
+          </button>
+        </footer>
+      </form>
+    </section>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

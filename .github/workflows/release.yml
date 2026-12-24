@@ -1,0 +1,59 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Check and test
+        run: npm run ci
+
+      - name: Download Node.js 22 LTS Windows runtime
+        run: |
+          set -euo pipefail
+          NODE_VERSION="22.24.0"
+          curl -fsSLO "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-win-x64.zip"
+          unzip -q "node-v${NODE_VERSION}-win-x64.zip" -d node-runtime
+          mkdir -p runtime
+          cp "node-runtime/node-v${NODE_VERSION}-win-x64/node.exe" runtime/node.exe
+          cp "node-runtime/node-v${NODE_VERSION}-win-x64/LICENSE" runtime/NODE-LICENSE.txt
+
+      - name: Build release packages
+        run: node scripts/build-release.mjs --node-exe runtime/node.exe --node-license runtime/NODE-LICENSE.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          TITLE="TTS Voice Sender ${TAG}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.zip dist/SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes-file RELEASE_NOTES.md
+          else
+            gh release create "$TAG" dist/*.zip dist/SHA256SUMS.txt \
+              --title "$TITLE" \
+              --notes-file RELEASE_NOTES.md \
+              --verify-tag
+          fi

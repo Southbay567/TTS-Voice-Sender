@@ -1,0 +1,55 @@
+# TTS Voice Sender v1.0.0
+
+输入文字 → 任选一家 TTS 服务合成语音 → 通过 OneBot v11 发送到指定群聊 / 私聊。
+
+## 下载哪个版本？
+
+本次 Release 提供两个压缩包，**功能完全相同**，区别只在于是否自带 Node.js：
+
+| 压缩包 | 需要安装 Node.js？ | 适用平台 | 使用方式 |
+| --- | --- | --- | --- |
+| `tts-voice-sender-v1.0.0-win-x64-with-node.zip` | **不需要**（已内置 Node.js 22 LTS） | 64 位 Windows 10 / 11 | 解压后双击 `start.cmd` 即可使用 |
+| `tts-voice-sender-v1.0.0-no-node.zip` | **需要** Node.js 22 或更高版本 | Windows / macOS / Linux | 先安装 Node.js 22+；Windows 双击 `start.cmd`，macOS / Linux 运行 `./start.sh` 或 `npm start` |
+
+- 两个包都已经包含运行所需的 `node_modules` 依赖，**不需要再执行 `npm install`**。
+- 不想安装 Node.js 的 Windows 用户，请直接下载 `win-x64-with-node` 版。
+- 启动后默认打开 `http://127.0.0.1:5000`；如果 5000 被占用，会自动尝试 5001、5002……实际地址以启动窗口输出的「界面地址」为准。
+- 下载后可对照 Release 附件中的 `SHA256SUMS.txt` 校验文件完整性。
+
+## 测试情况（重要）
+
+> **目前仅实际测试过 FishAudio + SnowLuma（OneBot v11 实现）这一种组合。**
+
+- ✅ **已实测**：FishAudio TTS(API) 的测试连接、语音合成、前导静音、试听与发送；SnowLuma（OneBot v11，HTTP API）的连接、读取群聊 / 私聊、发送 `record` 语音段。
+- ⚠️ **已适配但尚未用真实账号实测**：OpenAI、StepFun、DeepSeek、MiMo、Genie、Edge、GSV（GPT-SoVITS 本地）、GSVI、阿里云百炼、Azure、MiniMax、火山引擎、Gemini、ElevenLabs 共 14 家服务。它们按各家官方文档与参考实现编写，并通过了模拟请求的自动化测试，但实际可用性可能随官方接口、模型、账号权限或网络环境变化而不同，使用前请先在设置页点击「测试连接」。
+- ⚠️ **其他 OneBot v11 协议端未实测**：除 SnowLuma 外的协议端（NapCat、Lagrange、LLOneBot 等）理论上兼容 OneBot v11 的 `record` 语音段，但本项目没有逐一验证。
+- 欢迎把实测通过的服务 / 协议端组合反馈到 Issue，帮助完善这份列表。
+
+## 本次内容（v1.0.0）
+
+- 支持 **15 家语音合成服务**：FishAudio、OpenAI、StepFun、DeepSeek、MiMo、Genie、Edge、GSV、GSVI、阿里云百炼、Azure、MiniMax、火山引擎、Gemini、ElevenLabs。
+- 设置页使用提供商卡片切换，每家服务的配置独立保存、互不覆盖；每家服务均可单独「测试连接」。
+- 每个 API 服务支持自定义 API Base URL、HTTP / HTTPS 代理与请求超时。
+- 每次合成自动在语音开头加入 0.5–1 秒随机前导延迟：WAV 写入精确静音；FishAudio 的 MP3 / OPUS 使用停顿标签。
+- OneBot v11：支持 **HTTP API** 与 **正向 WebSocket**；可读取群聊 / 私聊列表并关键词搜索；群聊与私聊目标分开保存；主页横幅可一键切换当前发送类型。
+- 点击发送后输入框自动清空，方便直接输入下一条；发送失败且尚未输入新内容时自动恢复原文。
+- 旧版 Fish Audio 配置（`data/config.json` 中的 `fish` 字段）会自动迁移，无需手动修改。
+- 默认起始端口 5000，被占用时自动顺延。
+
+## 启动后怎么用
+
+1. 解压后双击 `start.cmd`（macOS / Linux 运行 `./start.sh`），浏览器会自动打开页面。
+2. 打开右上角「设置」→ 选择语音服务（默认 FishAudio）→ 填写 API Key 等配置 → 点「测试连接」→ 点「保存语音设置」。
+3. 配置 OneBot v11 连接（默认 `http://127.0.0.1:3000`），点「保存并测试 OneBot」。
+4. 设置固定发送目标（群聊或私聊）。
+5. 回到主页输入文字 → 点「确认并发送语音」。
+
+更详细的配置说明与常见问题见仓库中的 `README.md`。
+
+## 已知限制
+
+- 单用户本地工具，无登录鉴权；服务默认只监听 `127.0.0.1`，密钥明文保存在本机 `data/config.json`，请勿提交或分享该文件。
+- 单次最多 100 个字符；同一时间只处理一条发送请求。
+- Edge TTS 固定输出 MP3（不写入前导静音）；火山引擎使用 V1 HTTP 接口，不支持豆包语音合成模型 2.0 音色。
+- Genie TTS 需要本机 Python 与 `genie_tts` 包；GSV / GSVI 需要自行运行对应的本地服务。
+- 代理仅支持 HTTP / HTTPS，不支持 SOCKS4 / SOCKS5。

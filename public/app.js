@@ -1,0 +1,1828 @@
+import { filterFriends, filterGroups, formatFriendSearchCount, formatGroupSearchCount } from "./group-filter.js";
+
+const $ = (id) => document.getElementById(id);
+
+const els = {
+  ttsStatus: $("tts-status"),
+  ttsStatusText: $("tts-status-text"),
+  onebotStatus: $("onebot-status"),
+  onebotStatusText: $("onebot-status-text"),
+  openSettingsTop: $("open-settings-top"),
+  openSettingsSide: $("open-settings-side"),
+  composeLead: $("compose-lead"),
+  targetBanner: $("target-banner"),
+  targetBannerKicker: $("target-banner-kicker"),
+  targetBannerTitle: $("target-banner-title"),
+  targetBannerSubtitle: $("target-banner-subtitle"),
+  targetBannerMain: $("target-banner-main"),
+  targetEditBtn: $("target-edit-btn"),
+  quickTargetTypeBtn: $("quick-target-type-btn"),
+  quickTargetTypeLabel: $("quick-target-type-label"),
+  sideProvider: $("side-provider"),
+  sideTargetType: $("side-target-type"),
+  sideTargetName: $("side-target-name"),
+  sideTargetId: $("side-target-id"),
+  sideModel: $("side-model"),
+  sideFormat: $("side-format"),
+  sideVoice: $("side-voice"),
+  sideSpeed: $("side-speed"),
+  transportBadge: $("transport-badge"),
+  textInput: $("text-input"),
+  charCount: $("char-count"),
+  previewBtn: $("preview-btn"),
+  sendBtn: $("send-btn"),
+  sendBtnLabel: $("send-btn-label"),
+  stepInput: $("step-input"),
+  stepSynth: $("step-synth"),
+  stepSend: $("step-send"),
+  feedback: $("feedback"),
+  feedbackTitle: $("feedback-title"),
+  feedbackMessage: $("feedback-message"),
+  previewBox: $("preview-box"),
+  previewAudio: $("preview-audio"),
+  previewMeta: $("preview-meta"),
+  previewClose: $("preview-close"),
+  settingsModal: $("settings-modal"),
+  settingsPanel: $("settings-panel"),
+  settingsClose: $("settings-close"),
+  settingsForm: $("settings-form"),
+  saveCloseSettings: $("save-close-settings"),
+  saveCloseLabel: $("save-close-label"),
+  cancelCloseSettings: $("cancel-close-settings"),
+  groupSearchRow: $("group-search-row"),
+  groupSearch: $("group-search"),
+  groupSearchCount: $("group-search-count"),
+  userPickerRow: $("user-picker-row"),
+  userSearchRow: $("user-search-row"),
+  userSearch: $("user-search"),
+  userSearchCount: $("user-search-count"),
+  userSelect: $("user-select"),
+  loadUsersBtn: $("load-users-btn"),
+  ttsSection: $("tts-settings-section"),
+  onebotSection: $("onebot-settings-section"),
+  targetSection: $("target-settings-section"),
+  providerCount: $("provider-count"),
+  providerGrid: $("provider-grid"),
+  providerSummary: $("provider-summary"),
+  providerSummaryLogo: $("provider-summary-logo"),
+  providerSummaryName: $("provider-summary-name"),
+  providerSummaryDesc: $("provider-summary-desc"),
+  providerDocsLink: $("provider-docs-link"),
+  providerFields: $("provider-fields"),
+  providerAdvanced: $("provider-advanced"),
+  providerAdvancedFields: $("provider-advanced-fields"),
+  saveTtsBtn: $("save-tts-btn"),
+  saveTtsLabel: $("save-tts-label"),
+  ttsSaveStatus: $("tts-save-status"),
+  testTtsBtn: $("test-tts-btn"),
+  testTtsLabel: $("test-tts-label"),
+  ttsTestResult: $("tts-test-result"),
+  saveOnebotBtn: $("save-onebot-btn"),
+  saveOnebotLabel: $("save-onebot-label"),
+  onebotSaveStatus: $("onebot-save-status"),
+  saveTargetBtn: $("save-target-btn"),
+  saveTargetLabel: $("save-target-label"),
+  targetSaveStatus: $("target-save-status"),
+  transportHttp: $("transport-http"),
+  transportWs: $("transport-ws"),
+  httpUrlField: $("http-url-field"),
+  wsUrlField: $("ws-url-field"),
+  onebotHttpUrl: $("onebot-http-url"),
+  onebotWsUrl: $("onebot-ws-url"),
+  onebotToken: $("onebot-token"),
+  tokenSavedNote: $("token-saved-note"),
+  tokenClearRow: $("token-clear-row"),
+  clearOnebotToken: $("clear-onebot-token"),
+  testOnebotBtn: $("test-onebot-btn"),
+  onebotTestResult: $("onebot-test-result"),
+  targetGroupRadio: $("target-group-radio"),
+  targetUserRadio: $("target-user-radio"),
+  groupPickerRow: $("group-picker-row"),
+  groupSelect: $("group-select"),
+  loadGroupsBtn: $("load-groups-btn"),
+  targetIdLabel: $("target-id-label"),
+  onebotTargetId: $("onebot-target-id"),
+  onebotTargetName: $("onebot-target-name"),
+  toast: $("toast"),
+};
+
+const DEFAULT_SEND_LABEL = "确认并发送语音";
+
+const PROVIDER_LOGOS = {
+  openai:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.4a5.3 5.3 0 0 1 4.6 2.7 5.3 5.3 0 0 1 1.7 8.5A5.3 5.3 0 0 1 9.3 19a5.3 5.3 0 0 1-4.9-3.2 5.3 5.3 0 0 1 1.7-9.7A5.3 5.3 0 0 1 12 4.4Z" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="2.7" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>',
+  stepfun: "<span>S</span>",
+  deepseek: "<span>D</span>",
+  mimo: "<span>mi</span>",
+  genie: "<span>G</span>",
+  edge:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.4" fill="currentColor"/><rect x="13" y="4" width="7" height="7" rx="1.4" fill="currentColor"/><rect x="4" y="13" width="7" height="7" rx="1.4" fill="currentColor"/><rect x="13" y="13" width="7" height="7" rx="1.4" fill="currentColor"/></svg>',
+  gsv: "<span>G</span>",
+  gsvi:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><text x="12" y="17.5" text-anchor="middle" font-size="15" font-weight="800" fill="currentColor">G</text><circle cx="18.5" cy="6.5" r="2" fill="#4c8dff"/></svg>',
+  fishaudio:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12c2.6-4.2 6.1-6.3 10.4-6.3 2.1 0 4 .5 5.3 1.5v9.6c-1.3 1-3.2 1.5-5.3 1.5C10.1 18.3 6.6 16.2 4 12Z" fill="currentColor"/><path d="M4 12 1.8 8.7v6.6L4 12Z" fill="currentColor" opacity=".65"/><circle cx="16.6" cy="10.2" r="1" fill="#fff"/></svg>',
+  bailian:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6H4v12h4M16 6h4v12h-4M9.5 12h5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  azure: "<span>A</span>",
+  minimax:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4M8 6v12M12 9v6M16 5v14M20 10v4" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/></svg>',
+  volcengine:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 19h5l3-6 3 6h5L12 3Z" fill="currentColor"/><path d="M12 10 9.2 15h5.6L12 10Z" fill="#fff" opacity=".85"/></svg>',
+  gemini:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8c.7 5 3.7 8 9.2 9.2-5.5 1.2-8.5 4.2-9.2 9.2-.7-5-3.7-8-9.2-9.2 5.5-1.2 8.5-4.2 9.2-9.2Z" fill="currentColor"/></svg>',
+  elevenlabs:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="13" y="5" width="4" height="14" rx="1" fill="currentColor"/></svg>',
+};
+
+const state = {
+  config: null,
+  catalog: [],
+  activeProvider: "fishaudio",
+  providerDrafts: {},
+  providerDirty: {},
+  groups: [],
+  friends: [],
+  sending: false,
+  previewing: false,
+  previewUrl: null,
+  testSeq: 0,
+  toastTimer: null,
+  dirty: { tts: false, onebot: false, target: false },
+  savingAll: false,
+  switchingTarget: false,
+  targetDrafts: {
+    group: { targetId: "", targetName: "" },
+    user: { targetId: "", targetName: "" },
+  },
+  activeTargetType: "group",
+  privateLookupTimer: null,
+  privateLookupSeq: 0,
+};
+
+function setStatus(element, textElement, status, text) {
+  element.dataset.state = status;
+  textElement.textContent = text;
+}
+
+function setStep(element, status) {
+  element.dataset.state = status;
+}
+
+function resetSteps() {
+  setStep(els.stepInput, "idle");
+  setStep(els.stepSynth, "idle");
+  setStep(els.stepSend, "idle");
+}
+
+function formatMs(ms) {
+  const value = Number(ms);
+  if (!Number.isFinite(value) || value < 0) return "-";
+  if (value < 1000) return `${Math.round(value)} ms`;
+  return `${(value / 1000).toFixed(value < 10_000 ? 1 : 0)} s`;
+}
+
+function formatSpeed(value) {
+  return `${Number(value).toFixed(2)}×`;
+}
+
+function formatVolume(value) {
+  const number = Number(value);
+  return `${number > 0 ? "+" : ""}${number} dB`;
+}
+
+function shortenReference(value) {
+  const text = String(value ?? "").trim();
+  if (!text) return "未填写";
+  if (text.length <= 24) return text;
+  return `${text.slice(0, 8)}…${text.slice(-4)}`;
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function escapeAttr(value) {
+  return escapeHtml(value);
+}
+
+function targetDisplayName(onebot) {
+  if (!onebot?.targetId) return "";
+  if (onebot.targetName) return onebot.targetName;
+  return onebot.targetType === "group" ? `群 ${onebot.targetId}` : `QQ ${onebot.targetId}`;
+}
+
+function targetTypeLabel(type) {
+  return type === "group" ? "群聊" : "私聊";
+}
+
+function formatLabel(format) {
+  const value = String(format ?? "wav").toLowerCase();
+  if (value === "wav") return "WAV";
+  if (value === "mp3") return "MP3";
+  if (value === "opus" || value === "ogg") return "OPUS";
+  return value.toUpperCase();
+}
+
+function catalogEntry(id = state.activeProvider) {
+  return state.catalog.find((entry) => entry.id === id) ?? null;
+}
+
+function activeProviderEntry() {
+  return catalogEntry(state.activeProvider) ?? state.catalog[0] ?? null;
+}
+
+function providerLogoInner(id) {
+  return PROVIDER_LOGOS[id] ?? `<span>${escapeHtml(String(id).slice(0, 2).toUpperCase())}</span>`;
+}
+
+function formatFieldValue(field, value) {
+  if (field.type === "range" || field.type === "number") {
+    const number = Number(value);
+    if (!Number.isFinite(number)) return String(value ?? "");
+    if (field.unit === "x") return `${number.toFixed(2)}×`;
+    if (field.unit === "dB") return formatVolume(number);
+    if (field.unit) return `${number}${field.unit}`;
+    return String(number);
+  }
+  return String(value ?? "");
+}
+
+function providerDisplayInfo(entry, settings) {
+  if (!entry) return { model: "—", voice: "未填写", speed: "—", format: "WAV" };
+  const merged = { ...entry.defaults, ...(settings ?? {}) };
+  const model = merged.model || merged.voiceName || merged.voiceId || merged.character || "—";
+  const voice =
+    merged.referenceId ||
+    merged.voice ||
+    merged.voiceName ||
+    merged.voiceId ||
+    merged.voiceType ||
+    merged.character ||
+    "—";
+  const speedRaw = merged.speed ?? merged.speedFactor ?? merged.speedRatio ?? merged.rate;
+  let speed = "—";
+  if (typeof speedRaw === "number" && Number.isFinite(speedRaw)) {
+    speed = formatSpeed(speedRaw);
+  } else if (typeof speedRaw === "string" && speedRaw.trim()) {
+    speed = speedRaw.trim();
+  }
+  return {
+    model: String(model),
+    voice: shortenReference(voice),
+    voiceFull: String(voice),
+    speed,
+    format: formatLabel(merged.format),
+  };
+}
+
+function defaultProviderDraft(entry) {
+  return { ...entry.defaults, apiKey: "", clearApiKey: false, hasApiKey: false };
+}
+
+function loadProviderDraftsFromConfig(tts) {
+  const drafts = {};
+  for (const entry of state.catalog) {
+    const saved = tts?.providers?.[entry.id] ?? {};
+    drafts[entry.id] = {
+      ...entry.defaults,
+      ...saved,
+      apiKey: "",
+      clearApiKey: false,
+      hasApiKey: Boolean(saved.hasApiKey),
+    };
+  }
+  state.providerDrafts = drafts;
+  state.providerDirty = {};
+  const savedProvider = tts?.provider;
+  state.activeProvider = state.catalog.some((entry) => entry.id === savedProvider)
+    ? savedProvider
+    : state.catalog[0]?.id ?? "fishaudio";
+}
+
+function renderProviderGrid() {
+  if (!els.providerGrid) return;
+  els.providerCount.textContent = `共 ${state.catalog.length} 家`;
+  els.providerGrid.innerHTML = state.catalog
+    .map((entry) => {
+      const active = entry.id === state.activeProvider;
+      return (
+        `<button type="button" class="provider-card${active ? " is-active" : ""}" data-provider="${escapeAttr(entry.id)}" role="radio" aria-checked="${active}" title="${escapeAttr(entry.description)}">` +
+        `<span class="provider-logo" data-logo="${escapeAttr(entry.id)}" aria-hidden="true">${providerLogoInner(entry.id)}</span>` +
+        `<span class="provider-card-name">${escapeHtml(entry.name)}</span>` +
+        `</button>`
+      );
+    })
+    .join("");
+}
+
+function renderProviderSummary() {
+  const entry = activeProviderEntry();
+  if (!entry) return;
+  els.providerSummaryLogo.dataset.logo = entry.id;
+  els.providerSummaryLogo.innerHTML = providerLogoInner(entry.id);
+  els.providerSummaryName.textContent = entry.name;
+  els.providerSummaryDesc.textContent = entry.description;
+  if (entry.docsUrl) {
+    els.providerDocsLink.href = entry.docsUrl;
+    els.providerDocsLink.textContent = entry.docsLabel || "查看文档";
+    els.providerDocsLink.hidden = false;
+  } else {
+    els.providerDocsLink.hidden = true;
+  }
+}
+
+function fieldHtml(entry, field, draft) {
+  const id = `pf-${entry.id}-${field.key}`;
+  const span = field.span === 2 ? " span-2" : "";
+  const raw = draft[field.key];
+  const help = field.help ? `<span class="field-help">${field.help}</span>` : "";
+
+  if (field.type === "checkbox") {
+    const checked = raw ? " checked" : "";
+    return (
+      `<div class="field${span}">` +
+      `<label class="check-line" for="${id}"><input id="${id}" type="checkbox" data-field="${escapeAttr(field.key)}"${checked}><span>${escapeHtml(field.label)}</span></label>` +
+      `${help}</div>`
+    );
+  }
+
+  let control = "";
+  if (field.type === "select") {
+    const options = (field.options ?? [])
+      .map(
+        (option) =>
+          `<option value="${escapeAttr(option.value)}"${String(raw) === String(option.value) ? " selected" : ""}>${escapeHtml(option.label)}</option>`,
+      )
+      .join("");
+    control = `<select id="${id}" data-field="${escapeAttr(field.key)}">${options}</select>`;
+  } else if (field.type === "range") {
+    const value = Number(raw ?? field.min ?? 0);
+    const left = field.scale?.[0] ?? `${field.min}${field.unit ?? ""}`;
+    const right = field.scale?.[1] ?? `${field.max}${field.unit ?? ""}`;
+    control =
+      `<input id="${id}" type="range" data-field="${escapeAttr(field.key)}" min="${field.min}" max="${field.max}" step="${field.step ?? 1}" value="${value}">` +
+      `<div class="range-scale"><span>${escapeHtml(left)}</span><span>${escapeHtml(right)}</span></div>`;
+  } else if (field.type === "password") {
+    const hasSaved = Boolean(draft.hasApiKey);
+    const placeholder = hasSaved ? "已保存，留空保持不变" : field.placeholder ?? "";
+    const value = draft.apiKey ? escapeAttr(draft.apiKey) : "";
+    control =
+      `<input id="${id}" type="password" data-field="${escapeAttr(field.key)}" value="${value}" autocomplete="off" placeholder="${escapeAttr(placeholder)}"${draft.clearApiKey ? " disabled" : ""}>` +
+      (hasSaved
+        ? `<label class="check-line"><input type="checkbox" data-clear-secret${draft.clearApiKey ? " checked" : ""}><span>清除已保存的 ${escapeHtml(field.label)}</span></label>`
+        : "");
+  } else {
+    const type = field.type === "number" ? "number" : field.type === "url" ? "url" : "text";
+    const value = raw === undefined || raw === null ? "" : String(raw);
+    const listId = `dl-${entry.id}-${field.key}`;
+    const list = field.list?.length ? ` list="${listId}"` : "";
+    const datalist = field.list?.length
+      ? `<datalist id="${listId}">${field.list.map((item) => `<option value="${escapeAttr(item)}"></option>`).join("")}</datalist>`
+      : "";
+    const attrs =
+      field.type === "number"
+        ? ` min="${field.min ?? ""}" max="${field.max ?? ""}" step="${field.step ?? "any"}"`
+        : "";
+    control =
+      `<input id="${id}" type="${type}" data-field="${escapeAttr(field.key)}" value="${escapeAttr(value)}" autocomplete="off" placeholder="${escapeAttr(field.placeholder ?? "")}"${list}${attrs}>${datalist}`;
+  }
+
+  const savedNote = field.type === "password" && draft.hasApiKey ? '<em class="saved-note">已保存</em>' : "";
+  const output =
+    field.type === "range"
+      ? `<output data-output="${escapeAttr(field.key)}">${escapeHtml(formatFieldValue(field, raw ?? field.min))}</output>`
+      : "";
+  return `<div class="field${span}"><label class="field-label" for="${id}">${escapeHtml(field.label)}${savedNote}${output}</label>${control}${help}</div>`;
+}
+
+function renderProviderFields() {
+  const entry = activeProviderEntry();
+  if (!entry) return;
+  if (!state.providerDrafts[entry.id]) state.providerDrafts[entry.id] = defaultProviderDraft(entry);
+  const draft = state.providerDrafts[entry.id];
+  const main = entry.fields.filter((field) => !field.advanced);
+  const advanced = entry.fields.filter((field) => field.advanced);
+  els.providerFields.innerHTML = main.map((field) => fieldHtml(entry, field, draft)).join("");
+  els.providerAdvancedFields.innerHTML = advanced.map((field) => fieldHtml(entry, field, draft)).join("");
+  els.providerAdvanced.hidden = advanced.length === 0;
+  els.providerAdvanced.open = false;
+}
+
+function readProviderForm() {
+  const entry = activeProviderEntry();
+  if (!entry) return;
+  const draft = state.providerDrafts[entry.id] ?? defaultProviderDraft(entry);
+  const fieldMap = new Map(entry.fields.map((field) => [field.key, field]));
+  for (const container of [els.providerFields, els.providerAdvancedFields]) {
+    for (const input of container.querySelectorAll("[data-field]")) {
+      const field = fieldMap.get(input.dataset.field);
+      if (!field) continue;
+      if (field.type === "checkbox") {
+        draft[field.key] = input.checked;
+      } else if (field.type === "range" || field.type === "number") {
+        if (field.type === "number" && input.value.trim() === "") {
+          draft[field.key] = "";
+        } else {
+          const number = Number(input.value);
+          draft[field.key] = Number.isFinite(number) ? number : field.min ?? 0;
+        }
+      } else {
+        draft[field.key] = input.value;
+      }
+    }
+    const clearBox = container.querySelector("[data-clear-secret]");
+    if (clearBox) draft.clearApiKey = clearBox.checked;
+  }
+  state.providerDrafts[entry.id] = draft;
+}
+
+function updateProviderOutputs() {
+  const entry = activeProviderEntry();
+  if (!entry) return;
+  const fieldMap = new Map(entry.fields.map((field) => [field.key, field]));
+  for (const container of [els.providerFields, els.providerAdvancedFields]) {
+    for (const input of container.querySelectorAll('input[type="range"][data-field]')) {
+      const field = fieldMap.get(input.dataset.field);
+      const output = input.closest(".field")?.querySelector("output");
+      if (field && output) output.textContent = formatFieldValue(field, input.value);
+    }
+  }
+}
+
+function handleProviderFormEvent(event) {
+  const target = event.target;
+  if (!(target instanceof HTMLElement)) return;
+  if (!target.matches("[data-field], [data-clear-secret]")) return;
+  const entry = activeProviderEntry();
+  if (!entry) return;
+  if (target.matches("[data-clear-secret]")) {
+    const password = target.closest(".field")?.querySelector('input[type="password"]');
+    if (password) {
+      password.disabled = target.checked;
+      if (target.checked) password.value = "";
+    }
+  }
+  readProviderForm();
+  updateProviderOutputs();
+  state.providerDirty[entry.id] = true;
+  markSectionDirty("tts", els.ttsSaveStatus);
+  clearTtsTestResult();
+}
+
+function handleProviderGridClick(event) {
+  const card = event.target instanceof HTMLElement ? event.target.closest("[data-provider]") : null;
+  if (!card) return;
+  const nextId = card.dataset.provider;
+  if (!nextId || nextId === state.activeProvider || !catalogEntry(nextId)) return;
+  readProviderForm();
+  state.activeProvider = nextId;
+  renderProviderGrid();
+  renderProviderSummary();
+  renderProviderFields();
+  markSectionDirty("tts", els.ttsSaveStatus);
+  clearTtsTestResult();
+}
+
+function findFirstMissingProviderInput() {
+  const entry = activeProviderEntry();
+  if (!entry) return null;
+  const draft = state.providerDrafts[entry.id] ?? {};
+  for (const field of entry.fields) {
+    if (!field.required) continue;
+    let filled;
+    if (field.secret) {
+      filled = Boolean(draft.apiKey) || (Boolean(draft.hasApiKey) && !draft.clearApiKey);
+    } else {
+      filled = Boolean(String(draft[field.key] ?? "").trim());
+    }
+    if (filled) continue;
+    if (field.advanced) els.providerAdvanced.open = true;
+    const input = document.getElementById(`pf-${entry.id}-${field.key}`);
+    if (input) return input;
+  }
+  return null;
+}
+
+function targetDraftsFromConfig(onebot) {
+  const activeType = onebot?.targetType === "user" ? "user" : "group";
+  const group = onebot?.targets?.group ?? {};
+  const user = onebot?.targets?.user ?? {};
+  return {
+    group: {
+      targetId: String(group.targetId ?? (activeType === "group" ? onebot?.targetId ?? "" : "")),
+      targetName: String(group.targetName ?? (activeType === "group" ? onebot?.targetName ?? "" : "")),
+    },
+    user: {
+      targetId: String(user.targetId ?? (activeType === "user" ? onebot?.targetId ?? "" : "")),
+      targetName: String(user.targetName ?? (activeType === "user" ? onebot?.targetName ?? "" : "")),
+    },
+  };
+}
+
+function loadTargetDraftsFromConfig(onebot) {
+  state.targetDrafts = targetDraftsFromConfig(onebot);
+  state.activeTargetType = onebot?.targetType === "user" ? "user" : "group";
+}
+
+function syncTargetInputsToDraft() {
+  const type = state.activeTargetType === "user" ? "user" : "group";
+  state.targetDrafts[type] = {
+    targetId: els.onebotTargetId.value.trim(),
+    targetName: els.onebotTargetName.value.trim(),
+  };
+}
+
+function loadTargetInputs(type) {
+  const draft = state.targetDrafts[type] ?? { targetId: "", targetName: "" };
+  els.onebotTargetId.value = draft.targetId || "";
+  els.onebotTargetName.value = draft.targetName || "";
+}
+
+function cancelPrivateNameLookup() {
+  clearTimeout(state.privateLookupTimer);
+  state.privateLookupTimer = null;
+  state.privateLookupSeq += 1;
+}
+
+async function lookupPrivateName(userId) {
+  const seq = ++state.privateLookupSeq;
+  try {
+    const data = await apiJson("/api/onebot/user", {
+      method: "POST",
+      body: JSON.stringify({ userId }),
+    });
+    if (seq !== state.privateLookupSeq) return;
+    if (state.activeTargetType !== "user") return;
+    if (els.onebotTargetId.value.trim() !== userId) return;
+    const nickname = String(data?.nickname ?? "").trim();
+    if (!nickname) return;
+    const changed = els.onebotTargetName.value.trim() !== nickname;
+    els.onebotTargetName.value = nickname;
+    state.targetDrafts.user = { targetId: userId, targetName: nickname };
+    if (changed) {
+      markSectionDirty("target", els.targetSaveStatus);
+      showToast(`已填入 QQ 昵称：${nickname}`);
+    }
+  } catch {
+    // 查询失败时保留手动填写的会话名称，不打断设置流程。
+  }
+}
+
+function schedulePrivateNameLookup() {
+  if (state.activeTargetType !== "user") return;
+  clearTimeout(state.privateLookupTimer);
+  state.privateLookupSeq += 1;
+  const userId = els.onebotTargetId.value.trim();
+  if (!/^\d{5,20}$/.test(userId)) return;
+  const scheduledSeq = state.privateLookupSeq;
+  state.privateLookupTimer = setTimeout(() => {
+    if (scheduledSeq !== state.privateLookupSeq) return;
+    void lookupPrivateName(userId);
+  }, 450);
+}
+
+function lookupPrivateNameNow() {
+  if (state.activeTargetType !== "user") return;
+  clearTimeout(state.privateLookupTimer);
+  state.privateLookupSeq += 1;
+  const userId = els.onebotTargetId.value.trim();
+  if (!/^\d{5,20}$/.test(userId)) return;
+  void lookupPrivateName(userId);
+}
+
+function handleTargetTypeChange() {
+  const nextType = selectedTargetType();
+  if (nextType === state.activeTargetType) {
+    updateTargetTypeFields();
+    return;
+  }
+  syncTargetInputsToDraft();
+  state.activeTargetType = nextType;
+  loadTargetInputs(nextType);
+  updateTargetTypeFields();
+  if (nextType === "group") {
+    cancelPrivateNameLookup();
+    resetGroupSelect();
+  } else {
+    resetUserSelect();
+    if (!state.targetDrafts.user.targetName) lookupPrivateNameNow();
+  }
+  markSectionDirty("target", els.targetSaveStatus);
+}
+
+function savedTargetOfType(type) {
+  const onebot = state.config?.onebot;
+  const target = onebot?.targets?.[type];
+  return {
+    targetId: String(target?.targetId ?? ""),
+    targetName: String(target?.targetName ?? ""),
+  };
+}
+
+async function handleQuickTargetSwitch() {
+  if (!state.config || state.switchingTarget) return;
+  const currentType = state.config.onebot.targetType === "user" ? "user" : "group";
+  const nextType = currentType === "group" ? "user" : "group";
+  const nextLabel = targetTypeLabel(nextType);
+  const nextTarget = savedTargetOfType(nextType);
+
+  if (!nextTarget.targetId) {
+    openSettings({ targetType: nextType });
+    showToast(`还没有保存${nextLabel}目标，请先填写并保存`);
+    return;
+  }
+
+  state.switchingTarget = true;
+  els.quickTargetTypeBtn.disabled = true;
+  try {
+    const data = await apiJson("/api/config", {
+      method: "PUT",
+      body: JSON.stringify({ onebot: { targetType: nextType } }),
+    });
+    applySavedConfig(data.config, "target");
+    showToast(`已切换到${nextLabel}：${targetDisplayName(data.config.onebot)}`);
+  } catch (error) {
+    showToast(error.message || "切换发送目标失败");
+  } finally {
+    state.switchingTarget = false;
+    setBusyControls();
+  }
+}
+
+async function apiJson(url, options = {}) {
+  const headers = { ...(options.headers ?? {}) };
+  if (options.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
+  const response = await fetch(url, { ...options, headers });
+  const contentType = String(response.headers.get("content-type") ?? "");
+  let data = null;
+  if (contentType.includes("application/json")) {
+    data = await response.json().catch(() => null);
+  } else {
+    data = await response.text().catch(() => "");
+  }
+  if (!response.ok) {
+    const message =
+      data?.error?.message ||
+      data?.message ||
+      (typeof data === "string" && data.trim() ? data.trim().slice(0, 200) : "") ||
+      `请求失败（${response.status}）`;
+    const error = new Error(message);
+    error.code = data?.error?.code ?? "REQUEST_FAILED";
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+function renderConfig() {
+  const config = state.config;
+  if (!config) return;
+  const tts = config.tts;
+  const entry = catalogEntry(tts.provider) ?? state.catalog[0] ?? null;
+  const settings = tts.providers?.[entry?.id] ?? {};
+  if (tts.ready) {
+    setStatus(els.ttsStatus, els.ttsStatusText, "ok", "TTS 已配置");
+  } else {
+    setStatus(els.ttsStatus, els.ttsStatusText, "warn", "TTS 待配置");
+  }
+  if (els.composeLead) {
+    els.composeLead.textContent = `点击确认后，会自动请求 ${entry?.name ?? "所选语音服务"} 合成语音，再通过 OneBot 发到指定会话。`;
+  }
+
+  const onebot = config.onebot;
+  const isGroup = onebot.targetType === "group";
+  const hasTarget = Boolean(onebot.targetId);
+  const displayName = targetDisplayName(onebot);
+
+  const nextTargetType = isGroup ? "user" : "group";
+  const nextTargetLabel = targetTypeLabel(nextTargetType);
+  const nextTargetId = savedTargetOfType(nextTargetType).targetId;
+  els.quickTargetTypeLabel.textContent = `切换到${nextTargetLabel}`;
+  els.quickTargetTypeBtn.title = nextTargetId
+    ? `当前为${targetTypeLabel(onebot.targetType)}，点击切换到${nextTargetLabel}`
+    : `当前为${targetTypeLabel(onebot.targetType)}，点击设置${nextTargetLabel}目标`;
+  els.quickTargetTypeBtn.setAttribute("aria-label", els.quickTargetTypeBtn.title);
+
+  if (hasTarget) {
+    els.targetBanner.classList.remove("is-missing");
+    els.targetBannerKicker.textContent = `将发送到${targetTypeLabel(onebot.targetType)}`;
+    els.targetBannerTitle.textContent = displayName;
+    els.targetBannerSubtitle.textContent = onebot.targetName
+      ? `${isGroup ? "群号" : "QQ 号"} ${onebot.targetId} · 点击修改`
+      : `会话 ID ${onebot.targetId} · 点击修改`;
+  } else {
+    els.targetBanner.classList.add("is-missing");
+    els.targetBannerKicker.textContent = "发送目标未设置";
+    els.targetBannerTitle.textContent = `点击这里设置${targetTypeLabel(onebot.targetType)}目标`;
+    els.targetBannerSubtitle.textContent = "设置一次后，之后只需输入文字并确认";
+  }
+
+  els.sideTargetType.textContent = `${targetTypeLabel(onebot.targetType)}${hasTarget ? "" : "未设置"}`;
+  els.sideTargetName.textContent = hasTarget ? displayName : "请先完成设置";
+  els.sideTargetId.textContent = hasTarget
+    ? `${isGroup ? "群号" : "QQ 号"} ${onebot.targetId}`
+    : "尚未选择目标会话";
+  els.transportBadge.textContent = onebot.transport === "ws" ? "WebSocket" : "HTTP";
+
+  const info = providerDisplayInfo(entry, settings);
+  els.sideProvider.textContent = entry?.name ?? "—";
+  els.sideProvider.title = entry?.name ?? "";
+  els.sideModel.textContent = info.model;
+  els.sideModel.title = info.model;
+  els.sideFormat.textContent = info.format;
+  els.sideVoice.textContent = info.voice;
+  els.sideVoice.title = info.voiceFull ?? "";
+  els.sideSpeed.textContent = info.speed;
+}
+
+async function loadConfig() {
+  const data = await apiJson("/api/config");
+  state.config = data.config;
+  state.catalog = Array.isArray(data.providers) ? data.providers : [];
+  renderConfig();
+  updateCharCount();
+}
+
+function showToast(message) {
+  clearTimeout(state.toastTimer);
+  els.toast.textContent = message;
+  els.toast.hidden = false;
+  state.toastTimer = setTimeout(() => {
+    els.toast.hidden = true;
+  }, 2600);
+}
+
+function showFeedback(type, title, message) {
+  els.feedback.hidden = false;
+  els.feedback.dataset.type = type;
+  els.feedbackTitle.textContent = title;
+  els.feedbackMessage.textContent = message;
+}
+
+function hideFeedback() {
+  els.feedback.hidden = true;
+}
+
+function closePreview() {
+  els.previewAudio.pause();
+  els.previewAudio.removeAttribute("src");
+  els.previewAudio.load();
+  if (state.previewUrl) {
+    URL.revokeObjectURL(state.previewUrl);
+    state.previewUrl = null;
+  }
+  els.previewBox.hidden = true;
+}
+
+function updateCharCount() {
+  const maxLength = state.config?.limits?.maxTextLength ?? 100;
+  const length = els.textInput.value.length;
+  els.charCount.textContent = `${length} / ${maxLength}`;
+  els.charCount.classList.toggle("is-near-limit", length >= Math.max(1, maxLength - 10));
+}
+
+function setBusyControls() {
+  const busy = state.sending || state.previewing;
+  els.sendBtn.disabled = busy;
+  els.previewBtn.disabled = busy;
+  els.quickTargetTypeBtn.disabled = busy || state.switchingTarget;
+}
+
+function setSectionStatus(element, message, type = "") {
+  element.textContent = message;
+  element.className = `section-save-status${type ? ` is-${type}` : ""}`;
+}
+
+function clearSectionStatuses() {
+  setSectionStatus(els.ttsSaveStatus, "");
+  setSectionStatus(els.onebotSaveStatus, "");
+  setSectionStatus(els.targetSaveStatus, "");
+}
+
+function resetDirtyState() {
+  state.dirty = { tts: false, onebot: false, target: false };
+}
+
+function markSectionDirty(section, element) {
+  state.dirty[section] = true;
+  setSectionStatus(element, "有未保存修改", "dirty");
+}
+
+function setTestResult(message, type = "") {
+  els.onebotTestResult.textContent = message;
+  els.onebotTestResult.className = `test-result${type ? ` is-${type}` : ""}`;
+}
+
+function setTtsTestResult(message, type = "") {
+  els.ttsTestResult.textContent = message;
+  els.ttsTestResult.className = `test-result${type ? ` is-${type}` : ""}`;
+}
+
+function clearTtsTestResult() {
+  setTtsTestResult("");
+}
+
+function selectedTransport() {
+  return els.transportWs.checked ? "ws" : "http";
+}
+
+function selectedTargetType() {
+  return els.targetUserRadio.checked ? "user" : "group";
+}
+
+function updateTransportFields() {
+  const transport = selectedTransport();
+  els.httpUrlField.hidden = transport !== "http";
+  els.wsUrlField.hidden = transport !== "ws";
+}
+
+function updateTargetTypeFields() {
+  const isGroup = selectedTargetType() === "group";
+  els.groupPickerRow.hidden = !isGroup;
+  els.userPickerRow.hidden = isGroup;
+  els.targetIdLabel.textContent = isGroup ? "群号" : "QQ 号";
+  els.onebotTargetId.placeholder = isGroup ? "例如：123456789" : "例如：10001";
+}
+
+function syncSecretUiFromConfig(scope = null) {
+  if (scope && scope !== "onebot") return;
+  const onebot = state.config.onebot;
+  els.onebotToken.value = "";
+  els.onebotToken.disabled = false;
+  els.onebotToken.placeholder = onebot.hasAccessToken ? "已保存，留空保持不变" : "没有设置 Token 可留空";
+  els.tokenSavedNote.hidden = !onebot.hasAccessToken;
+  els.tokenClearRow.hidden = !onebot.hasAccessToken;
+  els.clearOnebotToken.checked = false;
+}
+
+function resetGroupSelect() {
+  if (state.groups.length > 0) {
+    fillGroupSelect();
+    return;
+  }
+  els.groupSelect.replaceChildren();
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "先点击右侧按钮读取群列表";
+  els.groupSelect.append(placeholder);
+
+  const groupTarget = state.targetDrafts.group ?? { targetId: "", targetName: "" };
+  if (groupTarget.targetId) {
+    const current = document.createElement("option");
+    current.value = groupTarget.targetId;
+    current.textContent = groupTarget.targetName
+      ? `${groupTarget.targetName}（${groupTarget.targetId}）`
+      : `当前群（${groupTarget.targetId}）`;
+    els.groupSelect.append(current);
+    els.groupSelect.value = groupTarget.targetId;
+  }
+  els.groupSearchRow.hidden = true;
+  els.groupSearchCount.textContent = "";
+}
+
+function resetUserSelect() {
+  if (state.friends.length > 0) {
+    fillUserSelect();
+    return;
+  }
+  els.userSelect.replaceChildren();
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "先点击右侧按钮读取私聊列表";
+  els.userSelect.append(placeholder);
+
+  const userTarget = state.targetDrafts.user ?? { targetId: "", targetName: "" };
+  if (userTarget.targetId) {
+    const current = document.createElement("option");
+    current.value = userTarget.targetId;
+    current.textContent = userTarget.targetName
+      ? `${userTarget.targetName}（${userTarget.targetId}）`
+      : `当前私聊（${userTarget.targetId}）`;
+    els.userSelect.append(current);
+    els.userSelect.value = userTarget.targetId;
+  }
+  els.userSearchRow.hidden = true;
+  els.userSearchCount.textContent = "";
+}
+
+function populateSettingsForm() {
+  const config = state.config;
+  if (!config) return;
+  cancelPrivateNameLookup();
+  const onebot = config.onebot;
+
+  loadProviderDraftsFromConfig(config.tts);
+  renderProviderGrid();
+  renderProviderSummary();
+  renderProviderFields();
+
+  els.transportHttp.checked = onebot.transport !== "ws";
+  els.transportWs.checked = onebot.transport === "ws";
+  els.onebotHttpUrl.value = onebot.httpUrl || "http://127.0.0.1:3000";
+  els.onebotWsUrl.value = onebot.wsUrl || "ws://127.0.0.1:3001";
+  updateTransportFields();
+
+  loadTargetDraftsFromConfig(onebot);
+  els.targetGroupRadio.checked = state.activeTargetType !== "user";
+  els.targetUserRadio.checked = state.activeTargetType === "user";
+  loadTargetInputs(state.activeTargetType);
+  updateTargetTypeFields();
+  els.groupSearch.value = "";
+  els.userSearch.value = "";
+  resetGroupSelect();
+  resetUserSelect();
+
+  syncSecretUiFromConfig("onebot");
+  resetDirtyState();
+  setTestResult("");
+  clearTtsTestResult();
+  clearSectionStatuses();
+}
+
+function openSettings(options = {}) {
+  if (!state.config) return;
+  const preferredType =
+    options?.targetType === "user" || options?.targetType === "group" ? options.targetType : null;
+  populateSettingsForm();
+  if (preferredType && preferredType !== state.activeTargetType) {
+    els.targetGroupRadio.checked = preferredType === "group";
+    els.targetUserRadio.checked = preferredType === "user";
+    handleTargetTypeChange();
+  }
+  els.settingsModal.hidden = false;
+  document.body.style.overflow = "hidden";
+  setTimeout(() => {
+    if (!state.config.tts?.ready) {
+      const missingInput = findFirstMissingProviderInput();
+      if (missingInput) {
+        missingInput.focus();
+        return;
+      }
+      els.providerGrid.querySelector(".provider-card.is-active")?.focus();
+      return;
+    }
+    if (preferredType || !state.config.onebot.targetId) {
+      els.onebotTargetId.focus();
+      return;
+    }
+    els.settingsClose.focus();
+  }, 30);
+}
+
+function closeSettings() {
+  cancelPrivateNameLookup();
+  els.settingsModal.hidden = true;
+  document.body.style.overflow = "";
+}
+
+function collectTtsPayload() {
+  readProviderForm();
+  const activeId = state.activeProvider;
+  const providers = {};
+  for (const entry of state.catalog) {
+    if (entry.id !== activeId && !state.providerDirty[entry.id]) continue;
+    const draft = state.providerDrafts[entry.id] ?? defaultProviderDraft(entry);
+    const settings = {};
+    for (const [key, value] of Object.entries(entry.defaults)) {
+      if (key === "apiKey") continue;
+      settings[key] = draft[key] === undefined ? value : draft[key];
+    }
+    for (const field of entry.fields) {
+      if (field.secret) continue;
+      settings[field.key] = draft[field.key];
+    }
+    for (const field of entry.fields) {
+      if (!field.secret) continue;
+      const value = String(draft[field.key] ?? "").trim();
+      if (value) settings[field.key] = value;
+    }
+    if (draft.clearApiKey) settings.clearApiKey = true;
+    providers[entry.id] = settings;
+  }
+  return { tts: { provider: activeId, providers } };
+}
+
+function collectOneBotPayload() {
+  const transport = selectedTransport();
+  const onebot = {
+    transport,
+    ...(transport === "http"
+      ? { httpUrl: els.onebotHttpUrl.value.trim() }
+      : { wsUrl: els.onebotWsUrl.value.trim() }),
+  };
+  if (els.clearOnebotToken.checked) onebot.clearAccessToken = true;
+  else if (els.onebotToken.value.trim()) onebot.accessToken = els.onebotToken.value.trim();
+  return { onebot };
+}
+
+function collectTargetPayload() {
+  syncTargetInputsToDraft();
+  const activeType = state.activeTargetType;
+  const activeTarget = state.targetDrafts[activeType];
+  return {
+    onebot: {
+      targetType: activeType,
+      targetId: activeTarget.targetId,
+      targetName: activeTarget.targetName,
+      targets: {
+        group: { ...state.targetDrafts.group },
+        user: { ...state.targetDrafts.user },
+      },
+    },
+  };
+}
+
+function validateUrl(value, protocols, label) {
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return `${label}不是有效的 URL`;
+  }
+  if (!protocols.includes(parsed.protocol)) {
+    return `${label}必须以 ${protocols.map((p) => `${p}//`).join(" 或 ")} 开头`;
+  }
+  return "";
+}
+
+function validateTtsDraft(payload, { allowClearedSecret = true } = {}) {
+  const tts = payload.tts;
+  const entry = catalogEntry(tts.provider);
+  if (!entry) return "请选择语音合成提供商";
+  const settings = tts.providers?.[entry.id] ?? {};
+  const draft = state.providerDrafts[entry.id] ?? {};
+
+  for (const field of entry.fields) {
+    const shortLabel = String(field.label).replace(/（[^）]*）/g, "").trim();
+    const raw = settings[field.key];
+    if (field.secret) {
+      const typed = Boolean(String(raw ?? "").trim());
+      const willHave = draft.clearApiKey ? typed : typed || Boolean(draft.hasApiKey);
+      const explicitlyClearing = Boolean(draft.clearApiKey) && !typed;
+      if (field.required && !willHave && !(allowClearedSecret && explicitlyClearing)) {
+        return `请填写 ${entry.shortName} ${shortLabel}`;
+      }
+      continue;
+    }
+    if (field.type === "checkbox") continue;
+    const text = String(raw ?? "").trim();
+    if (field.required && !text) {
+      return `请填写 ${field.label}`;
+    }
+    if (field.type === "url" && text) {
+      const error = validateUrl(text, ["http:", "https:"], `${entry.shortName} ${shortLabel}`);
+      if (error) return error;
+    }
+    if (field.type === "range" || (field.type === "number" && text !== "")) {
+      const number = Number(raw);
+      if (!Number.isFinite(number) || number < field.min || number > field.max) {
+        return `${shortLabel} 必须在 ${field.min} 到 ${field.max} 之间`;
+      }
+    }
+  }
+  return "";
+}
+
+function validateOneBotDraft(payload) {
+  if (payload.onebot.transport === "http") {
+    return validateUrl(payload.onebot.httpUrl, ["http:", "https:"], "OneBot HTTP 地址");
+  }
+  return validateUrl(payload.onebot.wsUrl, ["ws:", "wss:"], "OneBot WebSocket 地址");
+}
+
+function validateTargetDraft(payload) {
+  const targets = payload.onebot.targets ?? {};
+  const activeType = payload.onebot.targetType === "user" ? "user" : "group";
+  if (!targets[activeType]?.targetId) {
+    return activeType === "group" ? "请填写或选择目标群号" : "请填写目标 QQ 号";
+  }
+  for (const type of ["group", "user"]) {
+    const id = targets[type]?.targetId ?? "";
+    if (id && !/^\d+$/.test(id)) return type === "group" ? "群号只能填写数字" : "QQ 号只能填写数字";
+  }
+  return "";
+}
+
+function applySavedConfig(config, section = null) {
+  state.config = config;
+  if (section) state.dirty[section] = false;
+  if (section === "tts") {
+    loadProviderDraftsFromConfig(config.tts);
+    renderProviderGrid();
+    renderProviderSummary();
+    renderProviderFields();
+  }
+  if (section === "target") {
+    loadTargetDraftsFromConfig(config.onebot);
+    els.targetGroupRadio.checked = state.activeTargetType !== "user";
+    els.targetUserRadio.checked = state.activeTargetType === "user";
+    loadTargetInputs(state.activeTargetType);
+    updateTargetTypeFields();
+    if (state.groups.length > 0) fillGroupSelect();
+    if (state.friends.length > 0) fillUserSelect();
+  }
+  renderConfig();
+  syncSecretUiFromConfig(section);
+  closePreview();
+  resetSteps();
+  hideFeedback();
+  els.sendBtnLabel.textContent = DEFAULT_SEND_LABEL;
+}
+
+async function saveConfigPatch({
+  section,
+  patch,
+  validate,
+  statusEl,
+  button,
+  labelEl,
+  idleLabel,
+  busyLabel = "保存中…",
+  successMessage,
+  silent = false,
+}) {
+  setSectionStatus(statusEl, "");
+  const validationError = validate(patch);
+  if (validationError) {
+    setSectionStatus(statusEl, validationError, "error");
+    return false;
+  }
+
+  button.disabled = true;
+  labelEl.textContent = busyLabel;
+  try {
+    const data = await apiJson("/api/config", {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    });
+    applySavedConfig(data.config, section);
+    setSectionStatus(statusEl, successMessage, "ok");
+    if (!silent) showToast(successMessage);
+    return true;
+  } catch (error) {
+    setSectionStatus(statusEl, error.message || "保存失败", "error");
+    return false;
+  } finally {
+    button.disabled = false;
+    labelEl.textContent = idleLabel;
+  }
+}
+
+async function saveTtsSection({ silent = false } = {}) {
+  return saveConfigPatch({
+    section: "tts",
+    patch: collectTtsPayload(),
+    validate: validateTtsDraft,
+    statusEl: els.ttsSaveStatus,
+    button: els.saveTtsBtn,
+    labelEl: els.saveTtsLabel,
+    idleLabel: "保存语音设置",
+    successMessage: "语音设置已保存",
+    silent,
+  });
+}
+
+async function saveOneBotSection({ silent = false, checkAfter = false, updateModalResult = false } = {}) {
+  const saved = await saveConfigPatch({
+    section: "onebot",
+    patch: collectOneBotPayload(),
+    validate: validateOneBotDraft,
+    statusEl: els.onebotSaveStatus,
+    button: els.saveOnebotBtn,
+    labelEl: els.saveOnebotLabel,
+    idleLabel: "保存 OneBot 设置",
+    successMessage: "OneBot 设置已保存",
+    silent,
+  });
+  if (saved && (checkAfter || updateModalResult)) {
+    await checkOneBotStatus({ silent: !updateModalResult, updateModalResult });
+  }
+  return saved;
+}
+
+async function saveTargetSection({ silent = false } = {}) {
+  return saveConfigPatch({
+    section: "target",
+    patch: collectTargetPayload(),
+    validate: validateTargetDraft,
+    statusEl: els.targetSaveStatus,
+    button: els.saveTargetBtn,
+    labelEl: els.saveTargetLabel,
+    idleLabel: "保存发送目标",
+    successMessage: "发送目标已保存",
+    silent,
+  });
+}
+
+function handleSaveTts() {
+  void saveTtsSection();
+}
+
+function handleSaveOneBot() {
+  void saveOneBotSection({ checkAfter: true });
+}
+
+function handleSaveTarget() {
+  void saveTargetSection();
+}
+
+async function handleTestTts() {
+  const payload = collectTtsPayload();
+  const validationError = validateTtsDraft(payload, { allowClearedSecret: false });
+  if (validationError) {
+    setTtsTestResult(validationError, "error");
+    return;
+  }
+
+  els.testTtsBtn.disabled = true;
+  els.testTtsLabel.textContent = "测试中…";
+  setTtsTestResult("正在请求语音服务合成测试语音…");
+  try {
+    const data = await apiJson("/api/tts/test", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    const detail = [data.model, data.voice ? `音色 ${shortenReference(data.voice)}` : "", formatLabel(data.format), formatMs(data.elapsedMs)]
+      .filter(Boolean)
+      .join(" · ");
+    setTtsTestResult(`连接成功 · ${data.providerName}${detail ? ` · ${detail}` : ""}`, "ok");
+    showToast(`${data.providerName} 连接成功`);
+  } catch (error) {
+    setTtsTestResult(error.message || "连接测试失败", "error");
+  } finally {
+    els.testTtsBtn.disabled = false;
+    els.testTtsLabel.textContent = "测试连接";
+  }
+}
+
+function updateOneBotPillFromResult(result) {
+  if (result?.ok && result.login) {
+    setStatus(els.onebotStatus, els.onebotStatusText, "ok", "OneBot 已连接");
+  } else {
+    setStatus(els.onebotStatus, els.onebotStatusText, "error", "OneBot 未连接");
+  }
+}
+
+function describeOneBotResult(result) {
+  const login = result?.login ?? {};
+  const botLabel = login.nickname || "QQ 机器人";
+  const botId = login.userId ? ` (${login.userId})` : "";
+  let text = `已连接：${botLabel}${botId}`;
+  if (result?.target) {
+    const targetName = result.target.name || (result.target.type === "group" ? `群 ${result.target.id}` : `QQ ${result.target.id}`);
+    text += ` · 目标：${targetName}`;
+  } else if (result?.targetWarning) {
+    text += ` · ${result.targetWarning}`;
+  }
+  return text;
+}
+
+async function checkOneBotStatus({ silent = false, updateModalResult = false } = {}) {
+  const seq = ++state.testSeq;
+  if (updateModalResult) {
+    els.testOnebotBtn.disabled = true;
+    setTestResult("正在连接 OneBot…");
+  } else if (!silent) {
+    setStatus(els.onebotStatus, els.onebotStatusText, "idle", "OneBot 检测中…");
+  }
+
+  try {
+    const result = await apiJson("/api/onebot/test", { method: "POST", body: "{}" });
+    if (seq !== state.testSeq) return false;
+    updateOneBotPillFromResult(result);
+    if (updateModalResult) {
+      setTestResult(describeOneBotResult(result), result.targetWarning ? "warn" : "ok");
+    }
+    return true;
+  } catch (error) {
+    if (seq !== state.testSeq) return false;
+    setStatus(els.onebotStatus, els.onebotStatusText, "error", "OneBot 未连接");
+    if (updateModalResult) setTestResult(error.message || "连接失败", "error");
+    return false;
+  } finally {
+    if (updateModalResult && seq === state.testSeq) els.testOnebotBtn.disabled = false;
+  }
+}
+
+async function handleTestOneBot() {
+  await saveOneBotSection({ silent: true, updateModalResult: true });
+}
+
+function fillGroupSelect() {
+  const hasGroups = state.groups.length > 0;
+  const query = els.groupSearch.value.trim();
+  const filtered = hasGroups ? filterGroups(state.groups, query) : [];
+  els.groupSearchRow.hidden = !hasGroups;
+  els.groupSearchCount.textContent = formatGroupSearchCount(filtered.length, state.groups.length, Boolean(query));
+
+  const currentId = state.targetDrafts.group?.targetId?.trim() ?? "";
+  els.groupSelect.replaceChildren();
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  if (!hasGroups) {
+    placeholder.textContent = "没有读取到群聊";
+  } else if (filtered.length === 0) {
+    placeholder.textContent = "未找到匹配的群聊";
+  } else if (query) {
+    placeholder.textContent = `匹配到 ${filtered.length} 个群聊，请选择`;
+  } else {
+    placeholder.textContent = "请选择要发送到的群聊";
+  }
+  els.groupSelect.append(placeholder);
+
+  for (const group of filtered) {
+    const option = document.createElement("option");
+    option.value = group.groupId;
+    const count = group.memberCount != null ? ` · ${group.memberCount} 人` : "";
+    option.textContent = `${group.groupName || `群 ${group.groupId}`}（${group.groupId}）${count}`;
+    els.groupSelect.append(option);
+  }
+  if (currentId && filtered.some((group) => group.groupId === currentId)) {
+    els.groupSelect.value = currentId;
+  }
+}
+
+function fillUserSelect() {
+  const hasFriends = state.friends.length > 0;
+  const query = els.userSearch.value.trim();
+  const filtered = hasFriends ? filterFriends(state.friends, query) : [];
+  els.userSearchRow.hidden = !hasFriends;
+  els.userSearchCount.textContent = formatFriendSearchCount(filtered.length, state.friends.length, Boolean(query));
+
+  const currentId = state.targetDrafts.user?.targetId?.trim() ?? "";
+  els.userSelect.replaceChildren();
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  if (!hasFriends) {
+    placeholder.textContent = "没有读取到私聊";
+  } else if (filtered.length === 0) {
+    placeholder.textContent = "未找到匹配的私聊";
+  } else if (query) {
+    placeholder.textContent = `匹配到 ${filtered.length} 个私聊，请选择`;
+  } else {
+    placeholder.textContent = "请选择要发送到的私聊";
+  }
+  els.userSelect.append(placeholder);
+
+  for (const friend of filtered) {
+    const option = document.createElement("option");
+    option.value = friend.userId;
+    const displayName = friend.remark || friend.nickname || `QQ ${friend.userId}`;
+    const nickname = friend.remark && friend.nickname && friend.remark !== friend.nickname ? ` · ${friend.nickname}` : "";
+    option.textContent = `${displayName}${nickname}（${friend.userId}）`;
+    els.userSelect.append(option);
+  }
+  if (currentId && filtered.some((friend) => friend.userId === currentId)) {
+    els.userSelect.value = currentId;
+  }
+}
+
+async function handleLoadGroups() {
+  els.loadGroupsBtn.disabled = true;
+  const originalText = els.loadGroupsBtn.textContent;
+  els.loadGroupsBtn.textContent = "读取中…";
+  setTestResult("正在连接 OneBot 并读取群列表…");
+
+  try {
+    const saved = await saveOneBotSection({ silent: true });
+    if (!saved) {
+      setTestResult("请先修正 OneBot 设置", "error");
+      return;
+    }
+    const data = await apiJson("/api/onebot/groups", { method: "POST", body: "{}" });
+    state.groups = Array.isArray(data.groups) ? data.groups : [];
+    els.groupSearch.value = "";
+    fillGroupSelect();
+    if (state.groups.length === 0) {
+      setTestResult("连接成功，但这个账号目前没有群聊", "warn");
+    } else {
+      setTestResult(`已读取 ${state.groups.length} 个群，可输入关键词搜索并选择`, "ok");
+      els.groupSearch.focus();
+    }
+    setStatus(els.onebotStatus, els.onebotStatusText, "ok", "OneBot 已连接");
+  } catch (error) {
+    setTestResult(error.message || "读取群列表失败", "error");
+    setStatus(els.onebotStatus, els.onebotStatusText, "error", "OneBot 未连接");
+  } finally {
+    els.loadGroupsBtn.disabled = false;
+    els.loadGroupsBtn.textContent = originalText;
+  }
+}
+
+async function handleLoadUsers() {
+  els.loadUsersBtn.disabled = true;
+  const originalText = els.loadUsersBtn.textContent;
+  els.loadUsersBtn.textContent = "读取中…";
+  setTestResult("正在连接 OneBot 并读取私聊列表…");
+
+  try {
+    const saved = await saveOneBotSection({ silent: true });
+    if (!saved) {
+      setTestResult("请先修正 OneBot 设置", "error");
+      return;
+    }
+    const data = await apiJson("/api/onebot/friends", { method: "POST", body: "{}" });
+    state.friends = Array.isArray(data.friends) ? data.friends : [];
+    els.userSearch.value = "";
+    fillUserSelect();
+    if (state.friends.length === 0) {
+      setTestResult("连接成功，但这个账号目前没有私聊好友", "warn");
+    } else {
+      setTestResult(`已读取 ${state.friends.length} 个私聊，可输入关键词搜索并选择`, "ok");
+      els.userSearch.focus();
+    }
+    setStatus(els.onebotStatus, els.onebotStatusText, "ok", "OneBot 已连接");
+  } catch (error) {
+    setTestResult(error.message || "读取私聊列表失败", "error");
+    setStatus(els.onebotStatus, els.onebotStatusText, "error", "OneBot 未连接");
+  } finally {
+    els.loadUsersBtn.disabled = false;
+    els.loadUsersBtn.textContent = originalText;
+  }
+}
+
+function handleUserSearchInput() {
+  fillUserSelect();
+}
+
+function handleUserSelect() {
+  const userId = els.userSelect.value;
+  if (!userId) return;
+  cancelPrivateNameLookup();
+  const friend = state.friends.find((item) => item.userId === userId);
+  const targetName = friend?.remark || friend?.nickname || `QQ ${userId}`;
+  state.targetDrafts.user = { targetId: userId, targetName };
+  els.onebotTargetId.value = userId;
+  els.onebotTargetName.value = targetName;
+  markSectionDirty("target", els.targetSaveStatus);
+  els.userSearch.value = "";
+  fillUserSelect();
+  showToast(`已选择：${targetName}`);
+}
+
+function handleGroupSearchInput() {
+  fillGroupSelect();
+}
+
+function handleGroupSelect() {
+  const groupId = els.groupSelect.value;
+  if (!groupId) return;
+  const group = state.groups.find((item) => item.groupId === groupId);
+  const targetName = group?.groupName || `群 ${groupId}`;
+  state.targetDrafts.group = { targetId: groupId, targetName };
+  els.onebotTargetId.value = groupId;
+  els.onebotTargetName.value = targetName;
+  markSectionDirty("target", els.targetSaveStatus);
+  els.groupSearch.value = "";
+  fillGroupSelect();
+  showToast(`已选择：${group?.groupName || `群 ${groupId}`}`);
+}
+
+async function handleSaveAndClose() {
+  if (state.savingAll) return;
+  const names = ["tts", "onebot", "target"].filter((name) => state.dirty[name]);
+  if (names.length === 0) {
+    closeSettings();
+    return;
+  }
+
+  state.savingAll = true;
+  const sectionButtons = [els.saveTtsBtn, els.saveOnebotBtn, els.saveTargetBtn];
+  els.saveCloseSettings.disabled = true;
+  els.cancelCloseSettings.disabled = true;
+  for (const button of sectionButtons) button.disabled = true;
+  els.saveCloseLabel.textContent = "保存中…";
+  let savedOneBot = false;
+  try {
+    for (const name of names) {
+      let ok = false;
+      if (name === "tts") ok = await saveTtsSection({ silent: true });
+      else if (name === "onebot") ok = await saveOneBotSection({ silent: true });
+      else if (name === "target") ok = await saveTargetSection({ silent: true });
+      if (!ok) {
+        const statusEl =
+          name === "tts" ? els.ttsSaveStatus : name === "onebot" ? els.onebotSaveStatus : els.targetSaveStatus;
+        statusEl.closest(".settings-section")?.scrollIntoView({ block: "center" });
+        return;
+      }
+      if (name === "onebot" || name === "target") savedOneBot = true;
+    }
+    closeSettings();
+    showToast("设置已保存并关闭");
+    if (savedOneBot) void checkOneBotStatus({ silent: true });
+  } finally {
+    state.savingAll = false;
+    els.saveCloseSettings.disabled = false;
+    els.cancelCloseSettings.disabled = false;
+    for (const button of sectionButtons) button.disabled = false;
+    els.saveCloseLabel.textContent = "保存并关闭";
+  }
+}
+
+function handleCancelAndClose() {
+  if (state.savingAll) return;
+  const hadChanges = Object.values(state.dirty).some(Boolean);
+  closeSettings();
+  if (hadChanges) showToast("已放弃未保存的修改");
+}
+
+function parseSseLine(line, onEvent) {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  const payload = JSON.parse(trimmed);
+  onEvent(payload);
+}
+
+async function sendWithProgress(text, onEvent) {
+  const response = await fetch("/api/send", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/x-ndjson",
+    },
+    body: JSON.stringify({ text }),
+  });
+
+  const contentType = String(response.headers.get("content-type") ?? "");
+  if (!response.ok || !contentType.includes("application/x-ndjson")) {
+    const data = await response.json().catch(() => null);
+    const message = data?.error?.message || `发送请求失败（${response.status}）`;
+    const error = new Error(message);
+    error.code = data?.error?.code ?? "SEND_FAILED";
+    throw error;
+  }
+  if (!response.body) throw new Error("浏览器不支持读取进度流");
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let finalResult = null;
+
+  const processLine = (line) => {
+    parseSseLine(line, (event) => {
+      onEvent(event);
+      if (event.type === "result") finalResult = event.result;
+      if (event.type === "error") {
+        const error = new Error(event.error?.message || "发送失败");
+        error.code = event.error?.code ?? "SEND_FAILED";
+        throw error;
+      }
+    });
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
+    let newlineIndex;
+    while ((newlineIndex = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, newlineIndex);
+      buffer = buffer.slice(newlineIndex + 1);
+      processLine(line);
+    }
+    if (done) break;
+  }
+  if (buffer.trim()) processLine(buffer);
+  if (!finalResult) throw new Error("服务器未返回最终发送结果");
+  return finalResult;
+}
+
+function describeSuccess(result) {
+  const target = result.target ?? {};
+  const name = target.name ? `「${target.name}」` : "";
+  const id = target.id ? `（${target.id}）` : "";
+  const messageId = result.messageId != null ? ` · 消息 ID ${result.messageId}` : "";
+  return `已发送到${targetTypeLabel(target.type)}${name}${id}${messageId} · 合成 ${formatMs(result.synthMs)} · 总计 ${formatMs(result.totalMs)}`;
+}
+
+function setSendBusy(busy) {
+  state.sending = busy;
+  els.sendBtn.classList.toggle("is-busy", busy);
+  setBusyControls();
+}
+
+async function handleSend() {
+  if (state.sending) return;
+  const text = els.textInput.value.trim();
+  if (!text) {
+    resetSteps();
+    setStep(els.stepInput, "error");
+    showFeedback("error", "还没有文字", "请先输入要合成的文字，再点击确认发送。");
+    els.textInput.focus();
+    return;
+  }
+  if (!state.config?.ready) {
+    showToast(`请先完成设置：${state.config?.missing?.join("、") || "连接配置"}`);
+    openSettings();
+    return;
+  }
+
+  closePreview();
+  hideFeedback();
+  resetSteps();
+  setStep(els.stepInput, "done");
+  setStep(els.stepSynth, "active");
+  els.sendBtnLabel.textContent = "正在合成语音…";
+  setSendBusy(true);
+
+  // 开始发送后立即清空输入框，方便直接输入下一条；若发送失败且尚未输入新内容，则恢复原文。
+  els.textInput.value = "";
+  updateCharCount();
+  els.textInput.focus();
+
+  try {
+    const result = await sendWithProgress(text, (event) => {
+      if (event.type === "progress" && event.stage === "synthesizing") {
+        setStep(els.stepInput, "done");
+        setStep(els.stepSynth, "active");
+        setStep(els.stepSend, "idle");
+        els.sendBtnLabel.textContent = "正在合成语音…";
+      } else if (event.type === "progress" && event.stage === "sending") {
+        setStep(els.stepInput, "done");
+        setStep(els.stepSynth, "done");
+        setStep(els.stepSend, "active");
+        els.sendBtnLabel.textContent = "正在发送到 OneBot…";
+      }
+    });
+    setStep(els.stepInput, "done");
+    setStep(els.stepSynth, "done");
+    setStep(els.stepSend, "done");
+    showFeedback("success", "语音发送成功", describeSuccess(result));
+    showToast("语音已发送");
+    setStatus(els.onebotStatus, els.onebotStatusText, "ok", "OneBot 已连接");
+  } catch (error) {
+    if (els.stepSynth.dataset.state === "active") setStep(els.stepSynth, "error");
+    else setStep(els.stepSend, "error");
+    if (!els.textInput.value.trim()) {
+      els.textInput.value = text;
+      updateCharCount();
+    }
+    showFeedback("error", "发送失败", error.message || "请检查设置后重试");
+  } finally {
+    setSendBusy(false);
+    els.sendBtnLabel.textContent = DEFAULT_SEND_LABEL;
+  }
+}
+
+async function handlePreview() {
+  if (state.previewing) return;
+  const text = els.textInput.value.trim();
+  if (!text) {
+    showFeedback("error", "还没有文字", "请先输入要试听的文字。");
+    els.textInput.focus();
+    return;
+  }
+  if (!state.config?.tts?.ready) {
+    showToast("请先完成语音服务设置");
+    openSettings();
+    return;
+  }
+
+  closePreview();
+  hideFeedback();
+  resetSteps();
+  state.previewing = true;
+  setBusyControls();
+  showFeedback("info", "正在生成试听", "正在请求语音服务合成，仅在本机播放，不会发送到 QQ。");
+
+  try {
+    const startedAt = performance.now();
+    const response = await fetch("/api/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      throw new Error(data?.error?.message || `试听生成失败（${response.status}）`);
+    }
+    const blob = await response.blob();
+    state.previewUrl = URL.createObjectURL(blob);
+    els.previewAudio.src = state.previewUrl;
+    const elapsed = Math.round(performance.now() - startedAt);
+    els.previewMeta.textContent = `仅在本机播放，不会发送 · 约 ${formatMs(elapsed)}`;
+    els.previewBox.hidden = false;
+    hideFeedback();
+    try {
+      await els.previewAudio.play();
+    } catch {
+      // 浏览器阻止自动播放时，用户可以点击音频控件播放。
+    }
+  } catch (error) {
+    showFeedback("error", "试听失败", error.message || "请检查语音服务配置");
+  } finally {
+    state.previewing = false;
+    setBusyControls();
+  }
+}
+
+function handleTextInput() {
+  updateCharCount();
+  if (state.previewUrl || !els.previewBox.hidden) closePreview();
+  if (!state.sending) {
+    resetSteps();
+    els.sendBtnLabel.textContent = DEFAULT_SEND_LABEL;
+    hideFeedback();
+  }
+}
+
+function bindEvents() {
+  els.openSettingsTop.addEventListener("click", openSettings);
+  els.openSettingsSide.addEventListener("click", openSettings);
+  els.targetBannerMain.addEventListener("click", openSettings);
+  els.targetEditBtn.addEventListener("click", openSettings);
+  els.quickTargetTypeBtn.addEventListener("click", handleQuickTargetSwitch);
+  els.settingsClose.addEventListener("click", handleCancelAndClose);
+  els.saveCloseSettings.addEventListener("click", handleSaveAndClose);
+  els.cancelCloseSettings.addEventListener("click", handleCancelAndClose);
+  els.settingsModal.addEventListener("click", (event) => {
+    if (event.target === els.settingsModal) handleCancelAndClose();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !els.settingsModal.hidden) handleCancelAndClose();
+  });
+
+  els.settingsForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const sectionId = document.activeElement?.closest?.(".settings-section")?.id;
+    if (sectionId === "tts-settings-section") handleSaveTts();
+    else if (sectionId === "onebot-settings-section") handleSaveOneBot();
+    else if (sectionId === "target-settings-section") handleSaveTarget();
+  });
+
+  els.providerGrid.addEventListener("click", handleProviderGridClick);
+  for (const container of [els.providerFields, els.providerAdvancedFields]) {
+    container.addEventListener("input", handleProviderFormEvent);
+    container.addEventListener("change", handleProviderFormEvent);
+  }
+  els.ttsSection.addEventListener("input", clearTtsTestResult);
+  els.ttsSection.addEventListener("change", clearTtsTestResult);
+  els.testTtsBtn.addEventListener("click", handleTestTts);
+  els.saveTtsBtn.addEventListener("click", handleSaveTts);
+  els.saveOnebotBtn.addEventListener("click", handleSaveOneBot);
+  els.saveTargetBtn.addEventListener("click", handleSaveTarget);
+
+  for (const [sectionName, section, statusEl] of [
+    ["tts", els.ttsSection, els.ttsSaveStatus],
+    ["onebot", els.onebotSection, els.onebotSaveStatus],
+    ["target", els.targetSection, els.targetSaveStatus],
+  ]) {
+    const handleDirty = (event) => {
+      if (event.target === els.groupSearch || event.target === els.userSearch) return;
+      markSectionDirty(sectionName, statusEl);
+    };
+    section.addEventListener("input", handleDirty);
+    section.addEventListener("change", handleDirty);
+  }
+
+  els.transportHttp.addEventListener("change", updateTransportFields);
+  els.transportWs.addEventListener("change", updateTransportFields);
+  els.targetGroupRadio.addEventListener("change", handleTargetTypeChange);
+  els.targetUserRadio.addEventListener("change", handleTargetTypeChange);
+  els.onebotTargetId.addEventListener("input", syncTargetInputsToDraft);
+  els.onebotTargetId.addEventListener("input", schedulePrivateNameLookup);
+  els.onebotTargetId.addEventListener("change", lookupPrivateNameNow);
+  els.onebotTargetName.addEventListener("input", syncTargetInputsToDraft);
+
+  els.clearOnebotToken.addEventListener("change", () => {
+    els.onebotToken.disabled = els.clearOnebotToken.checked;
+    if (els.clearOnebotToken.checked) els.onebotToken.value = "";
+  });
+
+  els.testOnebotBtn.addEventListener("click", handleTestOneBot);
+  els.loadGroupsBtn.addEventListener("click", handleLoadGroups);
+  els.groupSearch.addEventListener("input", handleGroupSearchInput);
+  els.groupSelect.addEventListener("change", handleGroupSelect);
+  els.loadUsersBtn.addEventListener("click", handleLoadUsers);
+  els.userSearch.addEventListener("input", handleUserSearchInput);
+  els.userSelect.addEventListener("change", handleUserSelect);
+
+  els.textInput.addEventListener("input", handleTextInput);
+  els.textInput.addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+      event.preventDefault();
+      handleSend();
+    }
+  });
+  els.sendBtn.addEventListener("click", handleSend);
+  els.previewBtn.addEventListener("click", handlePreview);
+  els.previewClose.addEventListener("click", closePreview);
+}
+
+async function init() {
+  bindEvents();
+  updateCharCount();
+  try {
+    await loadConfig();
+    checkOneBotStatus({ silent: true });
+  } catch (error) {
+    showFeedback("error", "初始化失败", error.message || "无法读取本机配置");
+  }
+}
+
+init();

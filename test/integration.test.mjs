@@ -1,0 +1,387 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createApp } from "../server.mjs";
+import { getWavData, makeWav } from "./wav-fixture.mjs";
+
+function listen(server) {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      resolve(`http://127.0.0.1:${address.port}`);
+    });
+  });
+}
+
+function close(server) {
+  server.closeAllConnections?.();
+  return new Promise((resolve) => server.close(() => resolve()));
+}
+
+async function readBody(req) {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+test("端到端：保存配置 → 测试连接 → 读取群 → 试听 → 发送语音 → 切换服务商", async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "tts-sender-e2e-"));
+  const configPath = path.join(tempDir, "config.json");
+  const audioBytes = makeWav(Buffer.from([1, 2, 3, 4]));
+  const fishRequests = [];
+  const openaiRequests = [];
+  const oneBotRequests = [];
+
+  const fishServer = http.createServer(async (req, res) => {
+    const raw = await readBody(req);
+    const body = JSON.parse(raw);
+    if (req.url === "/v1/audio/speech") {
+      openaiRequests.push({ url: req.url, headers: req.headers, body });
+      if (String(body.input).includes("触发402")) {
+        res.writeHead(402, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "Insufficient quota" } }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": audioBytes.length });
+      res.end(audioBytes);
+      return;
+    }
+    fishRequests.push({ url: req.url, headers: req.headers, body });
+    if (String(body.text).includes("触发402")) {
+      res.writeHead(402, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ message: "Insufficient balance" }));
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": audioBytes.length });
+    res.end(audioBytes);
+  });
+
+  const oneBotServer = http.createServer(async (req, res) => {
+    const raw = await readBody(req);
+    const params = raw ? JSON.parse(raw) : {};
+    const action = req.url.split("?")[0].replace(/^\//, "");
+    oneBotRequests.push({ action, url: req.url, headers: req.headers, params });
+
+    const auth = req.headers.authorization;
+    const query = new URL(req.url, "http://localhost").searchParams.get("access_token");
+    if (auth !== "Bearer onebot-secret" && query !== "onebot-secret") {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ status: "failed", retcode: 1401, wording: "bad token" }));
+      return;
+    }
+
+    let data = null;
+    if (action === "get_login_info") data = { user_id: 10001, nickname: "TestBot" };
+    if (action === "get_group_list") {
+      data = [
+        { group_id: 222222, group_name: "B 群", member_count: 8, max_member_count: 200 },
+        { group_id: 123456, group_name: "测试群", member_count: 5, max_member_count: 200 },
+      ];
+    }
+    if (action === "get_group_info") data = { group_id: 123456, group_name: "测试群" };
+    if (action === "get_stranger_info") data = { user_id: 10001, nickname: "测试好友" };
+    if (action === "get_friend_list") {
+      data = [
+        { user_id: 10001, nickname: "测试好友", remark: "好友备注" },
+        { user_id: 10002, nickname: "另一个好友", remark: "" },
+      ];
+    }
+    if (action === "send_group_msg") data = { message_id: 777 };
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ status: "ok", retcode: 0, data }));
+  });
+
+  const fishUrl = await listen(fishServer);
+  const oneBotUrl = await listen(oneBotServer);
+
+  const app = createApp({
+    configPath,
+    fetchImpl: globalThis.fetch,
+    logger: { info() {}, error() {} },
+  });
+  const appUrl = await listen(app.server);
+
+  try {
+    // 1. 初始配置未就绪，公开视图不暴露密钥字段，并提供 15 家服务目录。
+    let response = await fetch(`${appUrl}/api/config`);
+    let payload = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(payload.config.ready, false);
+    assert.equal(payload.config.tts.provider, "fishaudio");
+    assert.equal(payload.providers.length, 15);
+    assert.deepEqual(
+      payload.providers.map((provider) => provider.id),
+      ["fishaudio", "openai", "stepfun", "deepseek", "mimo", "genie", "edge", "gsv", "gsvi", "bailian", "azure", "minimax", "volcengine", "gemini", "elevenlabs"],
+    );
+    for (const provider of payload.providers) {
+      assert.ok(Array.isArray(provider.fields));
+      assert.ok(provider.defaults && typeof provider.defaults === "object");
+    }
+    assert.equal(payload.config.tts.providers.fishaudio.apiKey, undefined);
+
+    // 2. 保存配置。
+    response = await fetch(`${appUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tts: {
+          provider: "fishaudio",
+          providers: {
+            fishaudio: {
+              baseUrl: fishUrl,
+              apiKey: "fish-secret",
+              referenceId: "voice-ref",
+              model: "s3-pro",
+              speed: 1.2,
+              volume: 0,
+            },
+          },
+        },
+        onebot: {
+          transport: "http",
+          httpUrl: oneBotUrl,
+          accessToken: "onebot-secret",
+          targetType: "group",
+          targetId: "123456",
+          targetName: "测试群",
+        },
+      }),
+    });
+    payload = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(payload.config.ready, true);
+    assert.equal(payload.config.tts.ready, true);
+    assert.equal(payload.config.tts.providers.fishaudio.hasApiKey, true);
+    assert.equal(payload.config.tts.providers.fishaudio.apiKey, undefined);
+    assert.equal(payload.config.onebot.accessToken, undefined);
+    assert.equal(payload.config.tts.providers.fishaudio.format, "wav");
+    assert.equal(JSON.parse(fs.readFileSync(configPath, "utf8")).tts.providers.fishaudio.apiKey, "fish-secret");
+
+    // 3. 测试 OneBot 连接并读取目标群信息。
+    response = await fetch(`${appUrl}/api/onebot/test`, { method: "POST", body: "{}" });
+    payload = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(payload.login.nickname, "TestBot");
+    assert.equal(payload.target.name, "测试群");
+    assert.equal(payload.targetWarning, null);
+
+    // 4. 读取群列表、私聊好友列表并查询私聊昵称。
+    response = await fetch(`${appUrl}/api/onebot/groups`, { method: "POST", body: "{}" });
+    payload = await response.json();
+    assert.equal(payload.groups.length, 2);
+    assert.ok(payload.groups.some((group) => group.groupId === "123456"));
+
+    response = await fetch(`${appUrl}/api/onebot/friends`, { method: "POST", body: "{}" });
+    payload = await response.json();
+    assert.equal(payload.friends.length, 2);
+    assert.ok(payload.friends.some((friend) => friend.userId === "10001"));
+
+    response = await fetch(`${appUrl}/api/onebot/user`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: "10001" }),
+    });
+    payload = await response.json();
+    assert.equal(payload.ok, true);
+    assert.equal(payload.userId, "10001");
+    assert.equal(payload.nickname, "测试好友");
+
+    // 5. 语音服务连接测试：使用当前表单覆盖值，不保存设置，也不向 OneBot 发消息。
+    const oneBotCountBeforeTest = oneBotRequests.length;
+    response = await fetch(`${appUrl}/api/tts/test`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tts: {
+          provider: "fishaudio",
+          providers: {
+            fishaudio: { model: "s3-pro-free", referenceId: "override-ref", format: "wav" },
+          },
+        },
+      }),
+    });
+    payload = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(payload.ok, true);
+    assert.equal(payload.provider, "fishaudio");
+    assert.equal(payload.providerName, "FishAudio TTS(API)");
+    assert.equal(payload.model, "s3-pro-free");
+    assert.equal(payload.format, "wav");
+    assert.ok(payload.audioBytes > audioBytes.length);
+    assert.equal(oneBotRequests.length, oneBotCountBeforeTest);
+    assert.equal(fishRequests.at(-1).headers.model, "s3-pro-free");
+    assert.equal(fishRequests.at(-1).headers.authorization, "Bearer fish-secret");
+    assert.equal(fishRequests.at(-1).body.reference_id, "override-ref");
+    assert.equal(JSON.parse(fs.readFileSync(configPath, "utf8")).tts.providers.fishaudio.model, "s3-pro");
+
+    // 6. 仅试听：只请求语音服务，不向 OneBot 发消息。
+    const oneBotCountBeforePreview = oneBotRequests.length;
+    response = await fetch(`${appUrl}/api/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "试听文本" }),
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "audio/wav");
+    const previewAudio = Buffer.from(await response.arrayBuffer());
+    assert.equal(previewAudio.subarray(0, 4).toString("ascii"), "RIFF");
+    assert.ok(previewAudio.length > audioBytes.length);
+    assert.deepEqual([...getWavData(previewAudio).data.subarray(-4)], [1, 2, 3, 4]);
+    assert.equal(oneBotRequests.length, oneBotCountBeforePreview);
+    assert.equal(fishRequests.at(-1).body.text, "试听文本");
+    assert.equal(fishRequests.at(-1).body.reference_id, "voice-ref");
+    assert.equal(fishRequests.at(-1).body.format, "wav");
+    assert.equal(fishRequests.at(-1).headers.model, "s3-pro");
+
+    // 7. 普通 JSON 发送：验证语音合成和 OneBot record 段。
+    response = await fetch(`${appUrl}/api/send`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "正式发送文本" }),
+    });
+    payload = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(payload.result.ok, true);
+    assert.equal(payload.result.messageId, 777);
+    assert.equal(payload.result.target.type, "group");
+    assert.equal(payload.result.target.id, "123456");
+
+    const sendRequest = oneBotRequests.at(-1);
+    assert.equal(sendRequest.action, "send_group_msg");
+    assert.equal(sendRequest.params.group_id, 123456);
+    assert.equal(sendRequest.params.message[0].type, "record");
+    const sentFile = sendRequest.params.message[0].data.file;
+    assert.ok(sentFile.startsWith("base64://"));
+    const sentAudio = Buffer.from(sentFile.slice("base64://".length), "base64");
+    assert.equal(sentAudio.subarray(0, 4).toString("ascii"), "RIFF");
+    assert.ok(sentAudio.length > audioBytes.length);
+    assert.deepEqual([...getWavData(sentAudio).data.subarray(-4)], [1, 2, 3, 4]);
+
+    // 8. 流式发送：验证会依次推送 synthesizing → sending → result。
+    response = await fetch(`${appUrl}/api/send`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
+      body: JSON.stringify({ text: "流式发送文本" }),
+    });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type"), /application\/x-ndjson/);
+    const lines = (await response.text()).trim().split("\n").map((line) => JSON.parse(line));
+    assert.deepEqual(lines.map((event) => event.type), ["progress", "progress", "result"]);
+    assert.equal(lines[0].stage, "synthesizing");
+    assert.match(lines[0].message, /FishAudio/);
+    assert.equal(lines[1].stage, "sending");
+    assert.equal(lines[2].result.ok, true);
+    assert.equal(lines[2].result.messageId, 777);
+
+    // 9. 上游 402 错误会返回可读错误，不向 OneBot 发送。
+    const oneBotCountBeforeError = oneBotRequests.length;
+    response = await fetch(`${appUrl}/api/send`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "触发402" }),
+    });
+    payload = await response.json();
+    assert.equal(response.status, 502);
+    assert.equal(payload.error.code, "TTS_PAYMENT_REQUIRED");
+    assert.match(payload.error.message, /余额不足/);
+    assert.equal(oneBotRequests.length, oneBotCountBeforeError);
+
+    // 10. 切换到 OpenAI TTS：试听与发送改走 OpenAI 兼容接口，Fish 配置保持不变。
+    response = await fetch(`${appUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tts: {
+          provider: "openai",
+          providers: {
+            openai: {
+              baseUrl: `${fishUrl}/v1`,
+              apiKey: "oai-key",
+              model: "gpt-4o-mini-tts",
+              voice: "coral",
+              format: "wav",
+            },
+          },
+        },
+      }),
+    });
+    payload = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(payload.config.tts.provider, "openai");
+    assert.equal(payload.config.tts.providers.fishaudio.hasApiKey, true);
+    assert.equal(payload.config.tts.providers.openai.hasApiKey, true);
+    assert.equal(JSON.parse(fs.readFileSync(configPath, "utf8")).tts.providers.fishaudio.apiKey, "fish-secret");
+
+    response = await fetch(`${appUrl}/api/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "OpenAI 试听" }),
+    });
+    assert.equal(response.status, 200);
+    const openaiAudio = Buffer.from(await response.arrayBuffer());
+    assert.equal(openaiAudio.subarray(0, 4).toString("ascii"), "RIFF");
+    assert.ok(openaiAudio.length > audioBytes.length);
+    const openaiRequest = openaiRequests.at(-1);
+    assert.equal(openaiRequest.url, "/v1/audio/speech");
+    assert.equal(openaiRequest.headers.authorization, "Bearer oai-key");
+    assert.equal(openaiRequest.body.model, "gpt-4o-mini-tts");
+    assert.equal(openaiRequest.body.input, "OpenAI 试听");
+    assert.equal(openaiRequest.body.voice, "coral");
+    assert.equal(openaiRequest.body.response_format, "wav");
+
+    response = await fetch(`${appUrl}/api/send`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "OpenAI 发送" }),
+    });
+    payload = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(payload.result.ok, true);
+    assert.equal(openaiRequests.at(-1).body.input, "OpenAI 发送");
+
+    // 11. 静态页面、CSP 和未知 API。
+    response = await fetch(`${appUrl}/`);
+    const html = await response.text();
+    assert.equal(response.status, 200);
+    assert.match(html, /TTS Voice Sender/);
+    assert.match(html, /maxlength="100"/);
+    assert.match(html, /0 \/ 100/);
+    assert.match(html, /id="tts-status"/);
+    assert.match(html, /id="tts-settings-section"/);
+    assert.match(html, /id="provider-grid"/);
+    assert.match(html, /id="provider-summary"/);
+    assert.match(html, /id="provider-fields"/);
+    assert.match(html, /id="provider-advanced"/);
+    assert.match(html, /id="test-tts-btn"/);
+    assert.match(html, /id="save-tts-btn"/);
+    assert.doesNotMatch(html, /id="fish-settings-section"/);
+    assert.doesNotMatch(html, /id="save-fish-btn"/);
+    assert.doesNotMatch(html, /Fish Voice Sender/);
+    assert.match(html, /id="save-onebot-btn"/);
+    assert.match(html, /id="save-target-btn"/);
+    assert.match(html, /id="group-search"/);
+    assert.match(html, /id="user-search"/);
+    assert.match(html, /id="user-select"/);
+    assert.match(html, /id="load-users-btn"/);
+    assert.match(html, /id="quick-target-type-btn"/);
+    assert.match(html, /id="target-edit-btn"/);
+    assert.match(html, /id="target-banner-main"/);
+    assert.doesNotMatch(html, /<button[^>]*id="target-banner"/);
+    assert.match(html, /id="save-close-settings"/);
+    assert.match(html, /id="cancel-close-settings"/);
+    assert.doesNotMatch(html, /id="save-settings"/);
+    assert.match(response.headers.get("content-security-policy") ?? "", /default-src 'self'/);
+
+    response = await fetch(`${appUrl}/api/not-found`);
+    assert.equal(response.status, 404);
+  } finally {
+    await close(app.server);
+    await close(fishServer);
+    await close(oneBotServer);
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

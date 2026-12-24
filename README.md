@@ -1,0 +1,336 @@
+# TTS Voice Sender · 多 TTS 服务 → OneBot v11
+
+一个本地运行的轻量小工具：**输入文字 → 点确认 → 任选一家 TTS 服务合成语音（默认 WAV）→ 通过 OneBot v11 发到固定群聊或私聊**。
+
+OneBot 协议端由你自己运行，本项目不打包、不安装、不修改它。
+
+## 测试情况（重要）
+
+> **目前仅实际测试过 FishAudio + SnowLuma（OneBot v11 实现）这一种组合。**
+
+- ✅ **已实测**：FishAudio TTS(API) 的语音合成、测试连接、前导静音、试听与发送；SnowLuma（OneBot v11）的 HTTP API 连接、读取群聊 / 私聊、发送 `record` 语音段。
+- ⚠️ **已适配但尚未用真实账号实测**：OpenAI、StepFun、DeepSeek、MiMo、Genie、Edge、GSV（GPT-SoVITS 本地）、GSVI、阿里云百炼、Azure、MiniMax、火山引擎、Gemini、ElevenLabs 共 14 家服务。它们按各家官方文档与参考实现编写，并通过了模拟请求的自动化测试，但实际可用性可能随官方接口、模型、账号权限或网络环境变化而不同，使用前请先在设置页点击「测试连接」。
+- ⚠️ **其他 OneBot v11 协议端未实测**：除 SnowLuma 外的协议端（NapCat、Lagrange、LLOneBot 等）理论上兼容 OneBot v11 的 `record` 语音段，但本项目没有逐一验证。
+- 欢迎把自己实测通过的服务 / 协议端组合反馈到 Issue，帮助完善这份列表。
+
+## 功能
+
+- 简单的网页界面：输入文字，点击「确认并发送语音」即可；点击发送后输入框会自动清空，方便直接输入下一条（发送失败时会恢复原文便于重试）。
+- **15 家语音合成服务**：FishAudio、OpenAI、StepFun、DeepSeek、MiMo、Genie、Edge、GSV（GPT-SoVITS 本地）、GSVI、阿里云百炼、Azure、MiniMax、火山引擎、Gemini、ElevenLabs。
+- 每家服务的配置分别保存，切换提供商不会互相覆盖；设置页用卡片选择提供商，下方自动显示对应的配置表单。
+- 固定发送目标：一次设置群号（或 QQ 号），以后直接发送；主页目标横幅上可一键切换当前发送的是群聊还是私聊。
+- 每个 API 类服务都支持可选 HTTP / HTTPS 代理、API Base URL 覆盖和请求超时设置；设置页可单独「测试连接」。
+- 每次合成自动在语音开头加入 0.5–1 秒随机前导延迟：WAV 直接写入精确静音；FishAudio 的 MP3 / OPUS 使用停顿标签。
+- OneBot v11 连接：支持 **HTTP API** 和 **正向 WebSocket**；可从 OneBot 读取群列表、私聊好友列表并关键词搜索。
+- 「仅试听」：只调用所选语音服务，在本机播放，不发送到 QQ。
+- 密钥只保存在本机 `data/config.json`，网页服务默认只监听 `127.0.0.1`。
+
+## 支持的语音服务
+
+| 提供商 | 类型 | 默认模型 / 音色 | 输出格式 | 备注 |
+| --- | --- | --- | --- | --- |
+| FishAudio TTS(API) | API | `s3-pro-free` + 音色 Reference ID | WAV / MP3 / OPUS | 默认提供商；可在音色库复制 32 位 Reference ID |
+| OpenAI TTS(API) | API | `tts-1` + `alloy` | WAV / MP3 / OPUS | 支持兼容 `/audio/speech` 的中转地址 |
+| StepFun TTS(API) | API | `stepaudio-3-tts` + `wenrounvsheng` | WAV | OpenAI 兼容接口 |
+| DeepSeek TTS(API) | API | `stella`（女声）/ `tide`（男声） | WAV | 官方 `/v1/tools/tts`，不支持调节语速 |
+| MiMo TTS(API) | API | `mimo-v2.5-tts` + `mimo_default` | WAV / MP3 | 支持风格提示、方言与参考文本 |
+| Genie TTS | 本地 | 角色 `mika` | WAV | 调用本机 Python 中安装的 `genie_tts`，需自行部署模型 |
+| Edge TTS | 免费在线 | `zh-CN-XiaoxiaoNeural` | MP3 | 无需 API Key，需要能访问微软在线朗读服务 |
+| GSV TTS(Local) | 本地 | GPT-SoVITS `api_v2.py`（默认 `127.0.0.1:9880`） | WAV / MP3 | 需填写参考音频路径与参考文本 |
+| GSVI TTS(API) | API | GPT-SoVITS Inference（默认 `127.0.0.1:8000`） | WAV | 按角色、版本、情绪推理并下载音频 |
+| 阿里云百炼 TTS(API) | API | `cosyvoice-v3-flash` + `longanyang` | WAV / MP3 / OPUS | 支持 CosyVoice、Qwen-Audio-TTS 等模型与表达指令 |
+| Azure TTS | API | `zh-CN-YunxiaNeural`（风格 `cheerful`） | WAV / MP3 / OPUS | 填写订阅密钥与区域即可，走 SSML |
+| MiniMax TTS(API) | API | `speech-02-turbo` + `female-shaonv` | WAV / MP3 | 需要 API Key 与 GroupId |
+| 火山引擎 TTS(API) | API | 需填写 `voice_type` | WAV / MP3 | V1 HTTP 非流式接口，需要 AppID / Access Token / Cluster |
+| Gemini TTS | API | `gemini-3.8-flash-tts` + `Leda` | WAV | 返回 PCM 自动封装 WAV；国内网络通常需要代理 |
+| ElevenLabs TTS(API) | API | `eleven_multilingual_v2` + `JBFqnCBsd6RMkjVDRZzb` | WAV / MP3 / OPUS | WAV 通过 PCM 24kHz 自动封装 |
+
+> 各服务的可用模型、音色和接口字段可能随官方调整而变化；界面中所有模型、音色、Base URL 均可在高级选项或输入框中手动修改。
+
+## 环境要求
+
+- Windows / macOS / Linux
+- Node.js **22 或更高版本**（使用内置 `fetch`、`WebSocket` 与 `undici`，并通过 `ws` 连接 Edge TTS / OneBot WebSocket）
+- 已运行并登录的 OneBot v11 协议端，并开启 HTTP 或正向 WebSocket 服务
+- 所选语音服务对应的 API Key，或本地部署的 GSV / GSVI / Genie TTS 环境
+
+## 下载与 Release 版本
+
+GitHub Releases 中每个版本提供两个压缩包，按需选择：
+
+| 压缩包 | 是否需要安装 Node.js | 适用平台 | 说明 |
+| --- | --- | --- | --- |
+| `tts-voice-sender-vX.Y.Z-no-node.zip` | 需要（Node.js 22 或更高版本） | Windows / macOS / Linux | **不含 Node.js 运行时**，体积较小；已内置 `node_modules` 依赖，装好 Node.js 后即可直接运行 |
+| `tts-voice-sender-vX.Y.Z-win-x64-with-node.zip` | **不需要** | 64 位 Windows 10 / 11 | **已内置 Node.js 22 LTS**（`runtime\node.exe`）与 `node_modules` 依赖，解压后双击 `start.cmd` 即可使用，适合不想安装 Node.js 的用户 |
+
+- 两个版本的功能完全相同，区别只在于是否自带 Node.js 运行时。
+- macOS / Linux 用户请下载「不含 Node.js」版本，安装 Node.js 22+ 后运行 `npm start`（或 `./start.sh`）。
+- 下载后可对照 Release 中的 `SHA256SUMS.txt` 校验文件完整性。
+- 如果选择自己克隆源码运行，则先执行 `npm install` 安装依赖。
+
+## 快速开始
+
+### Windows（推荐使用 Release 压缩包）
+
+- 下载 `*-win-x64-with-node.zip`：解压后直接双击目录里的 `start.cmd`，无需安装 Node.js。
+- 下载 `*-no-node.zip`：先安装 Node.js 22 或更高版本，再双击目录里的 `start.cmd`。
+
+也可以在本目录打开终端：
+
+```powershell
+npm install
+npm start
+```
+
+启动后会自动打开：
+
+```text
+http://127.0.0.1:5000
+```
+
+如果 `5000` 已被占用，程序会自动依次尝试 `5001`、`5002`……直到找到可用端口，实际地址以启动窗口输出的「界面地址」为准。
+
+### 首次配置
+
+点击页面右上角「设置」。三个分区各有独立的保存按钮，可以分别保存，保存后立即生效，不必一次全部填完：
+
+1. **语音合成服务**
+   - 在「提供商」卡片中点选要使用的服务（共 15 家）。
+   - 下方会自动显示该服务的配置项；每家服务的配置分别保存，来回切换不会丢失。
+   - 每个 API 服务都有「测试连接」：会用当前表单内容生成一小段测试语音（可能计入用量，不会自动保存或发送到 QQ）。
+   - 点击本区「保存语音设置」即可启用该服务；之后再切换提供商，只需点选并保存。
+   - 带 `API Key` 的服务：已保存时输入框留空即保持不变，也可以勾选「清除已保存的 API Key」。
+   - 「高级设置」中通常包含 API Base URL、代理地址（HTTP / HTTPS，支持 `http://用户名:密码@主机:端口`）和请求超时。
+2. **OneBot v11**
+   - 连接方式选 `HTTP API` 或 `正向 WebSocket`。
+   - HTTP 默认地址：`http://127.0.0.1:3000`
+   - 正向 WS 默认地址：`ws://127.0.0.1:3001`
+   - Access Token：与 OneBot 协议端的网络配置保持一致，没有就留空。
+   - 填好后点击本区「保存 OneBot 设置」；也可以点击「保存并测试 OneBot」，保存后立即检查连接。
+3. **固定发送目标**
+   - 群聊和私聊目标分别保存，切换「群聊 / 私聊」不会互相覆盖；发送时使用当前选中的会话类型。
+   - 主页目标横幅右侧的「切换到群聊 / 切换到私聊」按钮可以直接切换已保存的两种目标，无需打开设置；如果另一类型还没保存过目标，会打开设置并定位到该类型。
+   - 私聊填入 QQ 号后，会自动通过 OneBot 查询并填入会话昵称。
+   - 私聊也可以从 OneBot 读取好友列表，并支持按 QQ 号、昵称或备注搜索后选择。
+   - 保持「群聊」，点击「保存并读取」读取群列表（会先保存 OneBot 设置），从下拉框选择目标群；也可以直接手填群号。
+   - 选择或填写完成后，点击本区「保存发送目标」。
+
+全部设置完成后，点击底部「保存并关闭」关闭设置窗口即可。
+
+之后只需要：输入文字 → 点击「确认并发送语音」。合成和发送进度会依次显示在按钮和步骤条上；点击发送后输入框会自动清空，可直接输入下一条，发送过程中也可以提前输入下一条内容。
+
+## 各语音服务配置要点
+
+- **FishAudio TTS(API)**：在 <https://fish.audio/app/api-keys> 创建 API Key；在 <https://fish.audio/discovery> 选音色并复制页面地址中的 32 位 Reference ID。默认模型 `s3-pro-free`，可选 `drama`、`s2.1-pro`、`s2.1-pro-free` 等。
+- **OpenAI TTS(API)**：在 <https://platform.openai.com/api-keys> 创建 API Key。Base URL 需包含版本路径（默认 `https://api.openai.com/v1`），兼容 `/audio/speech` 的中转服务也可以直接使用。
+- **StepFun TTS(API)**：在阶跃星辰开放平台创建 API Key，默认模型 `stepaudio-3-tts`、音色 `wenrounvsheng`，接口返回 WAV。
+- **DeepSeek TTS(API)**：在 <https://platform.deepseek.com/api_keys> 创建 API Key，音色为 `stella`（女声）或 `tide`（男声），可选是否过滤 Markdown；接口不支持语速调节。
+- **MiMo TTS(API)**：在小米 MiMo 开放平台创建 API Key。`mimo-v2.5-tts` 需要音色（`mimo_default` / `default_zh` / `default_en` 等），`mimo-v2.5-tts-voicedesign` 不需要音色；风格提示与方言会写入开头的 `<style>…</style>`。
+- **Genie TTS**：需要本机 Python 环境已安装 `genie_tts` 包并准备好角色模型。在设置中填写 Python 命令（如 `python` 或虚拟环境里的 `python.exe`）、角色名称、语言、可选的 ONNX 模型目录 / 参考音频 / 参考文本。合成时由本工具启动 Python 子进程生成 WAV。
+- **Edge TTS**：免费、无需 API Key，默认音色 `zh-CN-XiaoxiaoNeural`，原生输出 MP3（所以该服务的格式固定为 MP3）。需要能访问 `speech.platform.bing.com`；网络不通时可在该服务里填写 HTTP / HTTPS 代理。
+- **GSV TTS(Local)**：先启动 GPT-SoVITS 的 `api_v2.py`（默认端口 9880），填写 API 地址、参考音频路径、参考音频文本与语言；可选填写 GPT / SoVITS 权重路径，工具会在合成前调用 `/set_gpt_weights`、`/set_sovits_weights` 切换模型。
+- **GSVI TTS(API)**：先启动 GPT-SoVITS Inference（GSVI）服务（默认 `http://127.0.0.1:8000`），填写角色 / 模型名称（`model_name`）、版本、语言与情绪；如果服务开启了 Bearer 鉴权再填写 API Key。工具会调用 `/infer_single` 并下载返回的 `audio_url`。
+- **阿里云百炼 TTS(API)**：在 <https://bailian.console.aliyun.com/> 创建 API Key。默认使用非实时 HTTP 接口 `POST /api/v1/services/audio/tts/SpeechSynthesizer`，默认模型 `cosyvoice-v3-flash`、音色 `longanyang`；也可填写 `qwen-audio-3.1-tts-flash`、`qwen3-tts-flash` 等模型。若控制台要求业务空间域名，可在「高级设置」填写业务空间 ID，工具会改用 `https://{业务空间ID}.cn-beijing.maas.aliyuncs.com`。
+- **Azure TTS**：在 Azure 门户创建 Speech 资源，填写「密钥」与「区域」（如 `eastus`、`eastasia`）。默认音色 `zh-CN-YunxiaNeural`、风格 `cheerful`、角色 `Boy`；部分音色不支持风格或角色，留空即可。
+- **MiniMax TTS(API)**：填写 API Key、GroupId（控制台「账户管理 → 基本信息」）、模型（默认 `speech-02-turbo`）和音色 ID（默认 `female-shaonv`）。国际站可把 API 地址改为 `https://api.minimaxi.com/v1/t2a_v2`。
+- **火山引擎 TTS(API)**：在火山引擎豆包语音控制台创建应用，填写 AppID、Access Token、Cluster（默认 `volcano_tts`）和音色类型 `voice_type`。当前适配的是 V1 HTTP 非流式接口（`https://openspeech.bytedance.com/api/v1/tts`），不支持「豆包语音合成模型 2.0」的音色。
+- **Gemini TTS**：在 <https://aistudio.google.com/apikey> 创建 API Key，默认模型 `gemini-3.8-flash-tts`、音色 `Leda`，可填写风格提示词。Gemini 返回 PCM，工具会自动封装为标准 WAV。国内网络通常需要填写代理。
+- **ElevenLabs TTS(API)**：在 <https://elevenlabs.io/app/settings/api-keys> 创建 API Key，填写 Voice ID（默认 `JBFqnCBsd6RMkjVDRZzb`，即 George），默认模型 `eleven_multilingual_v2`。WAV 通过 PCM 24kHz 自动封装；也可选 MP3 / OPUS。
+
+## OneBot 需要怎样配置
+
+在 OneBot 协议端的网络配置中开启下面任意一种服务：
+
+- **HTTP 服务**：例如监听 `127.0.0.1:3000`，然后在本工具里选「HTTP API」，地址填 `http://127.0.0.1:3000`。
+- **正向 WebSocket 服务（服务端）**：例如监听 `127.0.0.1:3001`，然后在本工具里选「正向 WebSocket」，地址填 `ws://127.0.0.1:3001`。不要把 OneBot 的「反向 WebSocket 客户端」目标地址填到这里——反向客户端和本工具都是客户端，两边不会建立连接。
+
+本工具会调用这些 OneBot 动作：
+
+- `get_login_info`：连接测试、显示机器人账号。
+- `get_group_list` / `get_friend_list`：读取群聊 / 私聊列表。
+- `get_stranger_info`：私聊填入 QQ 号后自动查询昵称。
+- `get_group_info`：连接测试时尝试显示目标群名称（不支持也不影响发送）。
+- `send_group_msg` / `send_private_msg`：发送 `record` 语音段。
+
+> 本项目只实现 **HTTP 客户端** 和 **正向 WebSocket 客户端**。如果 OneBot 目前只配置了「反向 WebSocket」，请改为开启 HTTP 服务或正向 WS 服务，或者把 OneBot 的反向 WS 目标指向别的支持反向 WS 的程序。
+
+确认 OneBot 协议端支持 OneBot v11 的 `record` 消息段，并且语音转码正常。本工具会把音频以 `base64://…` 放进 `record` 段发送；大多数服务默认输出 WAV，Edge TTS 输出 MP3，OneBot 协议端会自动转成 QQ 语音条。
+
+## 常见问题
+
+### 页面能打开，但 OneBot 测试失败
+
+- 确认 OneBot 协议端已登录 QQ，且服务确实在运行。
+- 确认端口与工具里填写的一致，地址填写的是服务根地址，例如 `http://127.0.0.1:3000`，不要带 `/send_group_msg`。
+- 如果提示 401 / 403，检查 Access Token；清除旧 Token 后重新填写。
+- 如果 OneBot 在其他机器或容器里，`127.0.0.1` 需要换成本工具所在机器能访问到的地址。
+
+### 语音服务测试失败
+
+- `401 / 403`：API Key / Token 无效或没有该模型、音色的权限。
+- `402`：账户余额或额度不足（FishAudio、OpenAI 等可能出现）。
+- `429`：请求过于频繁或并发超限，稍后再试。
+- `400 / 422`：模型名、音色 ID、参数或 Base URL 不正确，可对照对应服务的控制台与文档检查。
+- 提示超时或无法连接：检查网络；OpenAI、Gemini、ElevenLabs、Azure 等服务在国内通常需要配置 HTTP / HTTPS 代理，代理填写在对应服务自己的设置里。
+- Edge TTS 失败：确认能访问 `speech.platform.bing.com`，必要时填写代理；Edge TTS 原生只输出 MP3。
+- 火山引擎提示不支持音色：V1 接口不支持豆包语音合成模型 2.0 的音色，请换用 V1 支持的 `voice_type`。
+- GSV / GSVI 失败：确认本地服务已启动、端口一致，参考音频路径是运行 GPT-SoVITS 的机器上的有效路径。
+- Genie TTS 失败：确认填写的 Python 命令能正常执行、已安装 `genie_tts`，且角色模型与参考音频路径正确。
+- 阿里云百炼提示工作空间相关错误：在高级设置里填写业务空间 ID，或把 API Base URL 改为控制台给出的地址。
+
+### 发送成功但 QQ 里不是语音条
+
+确认 OneBot 协议端支持 OneBot v11 的 `record` 消息段，并且语音转码正常。若某个服务输出的格式在你的 OneBot 协议端无法转码，可以尝试在该服务设置里切换为 WAV（默认）或 MP3。
+
+### 前导延迟说明
+
+每次合成会自动在开头加入 0.5–1 秒随机延迟：
+
+- 输出为 WAV 时，工具会解析 WAV 并在开头写入真实静音（适用于 FishAudio、OpenAI、StepFun、DeepSeek、MiMo、Genie、GSV、GSVI、百炼、Azure、MiniMax、火山引擎、Gemini、ElevenLabs 的 WAV 输出）。
+- FishAudio 输出 MP3 / OPUS 时，使用模型的停顿标签 `[break]` / `[long-break]`（S1 模型使用括号语法）。
+- Edge TTS 固定输出 MP3，其他服务的 MP3 / OPUS 输出不额外写入静音，由接口直接返回。
+
+### 端口被占用 / 修改起始端口
+
+默认从 `5000` 开始。如果端口已被占用，程序会自动依次尝试 `5001`、`5002`……直到绑定成功，不需要手动处理；请以启动窗口输出的实际「界面地址」为准。
+
+如需改变起始端口，例如从 `6000` 开始尝试：
+
+```powershell
+$env:PORT = 6000
+npm start
+```
+
+### 配置文件位置与环境变量
+
+支持这些环境变量：
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `PORT` | `5000` | 起始端口；被占用时自动加 1 直到找到可用端口 |
+| `HOST` | `127.0.0.1` | 监听地址；默认仅本机 |
+| `NO_OPEN` | 空 | 设为 `1` 时不自动打开浏览器 |
+| `TTS_SENDER_CONFIG` | `data/config.json` | 自定义配置文件路径 |
+| `FISH_SENDER_CONFIG` | 空 | 旧版环境变量名，仍作为 `TTS_SENDER_CONFIG` 的后备兼容 |
+| `ALLOW_REMOTE` | 空 | 如确需监听非本机地址，同时设置 `ALLOW_REMOTE=1`（不推荐，界面没有登录鉴权） |
+
+## 数据与安全
+
+- 配置文件：`data/config.json`
+- 里面会以明文保存各语音服务的 API Key、OneBot Access Token 等本机配置，请不要把该文件发给别人或提交到 Git。
+- 从旧版（仅 Fish Audio）升级时，旧配置里的 `fish` 字段会在读取时自动迁移为 `tts.providers.fishaudio`，无需手动修改；下次保存后会写入新结构。
+- 页面服务只监听 `127.0.0.1`，不会把密钥发送到前端；设置接口返回的只是「是否已保存」状态。
+- 本项目不会保存发送历史，也不会把输入文字写入日志；日志只记录目标、服务商、字数、音频大小和耗时。
+- 要重置全部配置：停止程序后删除 `data/config.json`。
+
+## 开发与测试
+
+```powershell
+npm install
+npm run ci
+```
+
+### 发布新版本（维护者）
+
+1. 修改 `package.json` 中的版本号（例如 `1.0.0`），并同步更新 `RELEASE_NOTES.md`。
+2. 提交并推送代码，然后打标签并推送：
+
+```powershell
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+推送 `v*` 标签后，`.github/workflows/release.yml` 会自动：
+
+- 打包不含 Node.js 的 `tts-voice-sender-v1.0.0-no-node.zip`；
+- 下载 Node.js 22 LTS Windows x64 运行时，打包 `tts-voice-sender-v1.0.0-win-x64-with-node.zip`；
+- 生成 `SHA256SUMS.txt`，并以 `RELEASE_NOTES.md` 为说明创建 GitHub Release。
+
+本地也可以提前打包：
+
+```powershell
+node scripts/build-release.mjs --node-exe "C:\path\to\node.exe"
+```
+
+两个压缩包会生成在 `dist/` 目录（已加入 `.gitignore`，不会提交到仓库）。
+
+`npm run ci` 会依次执行语法检查和全部自动化测试。仓库内的 GitHub Actions 会在 Node.js 22 / 24 上运行同样的检查。
+
+测试覆盖：
+
+- 配置保存、旧版 Fish 配置迁移、密钥不回显、清除密钥、各服务配置互不覆盖、URL 与参数校验
+- 15 家语音服务目录与适配器一一对应
+- 每家服务的请求地址、请求头 / 请求体、响应解析与错误映射（含 Edge WebSocket 协议、Genie Python 子进程）
+- 代理请求、前导静音、PCM 封装 WAV、流式 WAV 占位长度处理
+- OneBot HTTP 调用、Bearer Token 回退、WebSocket 调用
+- `record` 语音段与 `base64://` 音频数据（默认 WAV）编码
+- 从保存配置到测试连接、试听、发送、切换服务商的端到端链路
+
+## 目录结构
+
+```text
+tts-voice-sender/
+├─ .github/workflows/
+│  ├─ ci.yml            GitHub Actions 测试
+│  └─ release.yml       推送 v* 标签时自动打包并发布 Release
+├─ public/
+│  ├─ index.html         页面
+│  ├─ styles.css         样式
+│  ├─ app.js             前端交互（含动态提供商表单）
+│  ├─ group-filter.js    群聊 / 私聊搜索过滤
+│  └─ favicon.svg        图标
+├─ src/
+│  ├─ config.mjs         配置读写、校验与旧配置迁移
+│  ├─ tts.mjs            语音合成统一入口与调度
+│  ├─ providers/
+│  │  ├─ catalog.mjs     15 家服务目录（默认值与表单字段）
+│  │  ├─ common.mjs      代理、HTTP、错误与音频读取公共工具
+│  │  ├─ fishaudio.mjs   FishAudio
+│  │  ├─ openai.mjs      OpenAI / StepFun
+│  │  ├─ deepseek.mjs    DeepSeek
+│  │  ├─ mimo.mjs        MiMo
+│  │  ├─ genie.mjs       Genie TTS（本地 Python）
+│  │  ├─ edge.mjs        Edge TTS（WebSocket）
+│  │  ├─ gsv.mjs         GSV TTS(Local) / GSVI TTS(API)
+│  │  ├─ bailian.mjs     阿里云百炼
+│  │  ├─ azure.mjs       Azure
+│  │  ├─ minimax.mjs     MiniMax
+│  │  ├─ volcengine.mjs  火山引擎
+│  │  ├─ gemini.mjs      Gemini
+│  │  └─ elevenlabs.mjs  ElevenLabs
+│  ├─ wav.mjs            WAV 前导静音与 PCM 封装
+│  ├─ onebot.mjs         OneBot HTTP / WebSocket 客户端
+│  └─ errors.mjs         统一错误结构
+├─ test/                 Node 内置测试
+├─ scripts/
+│  └─ build-release.mjs  生成「不含 Node.js」与「自带 Node.js」两个发布包
+├─ server.mjs            本地 HTTP 服务与 API
+├─ start.cmd             Windows 一键启动（优先使用 runtime\\node.exe）
+├─ start.sh              macOS / Linux 启动脚本
+├─ RELEASE_NOTES.md      GitHub Release 说明模板
+├─ package.json          npm 脚本与项目元数据
+├─ package-lock.json     依赖锁定文件
+├─ .editorconfig         编辑器规范
+├─ .gitattributes        换行规范
+├─ SECURITY.md           安全说明
+├─ LICENSE               MIT 许可证
+├─ README.md             使用说明
+└─ data/config.json      首次保存后生成（整个 data/ 已忽略）
+```
+
+## 已知边界
+
+- 单用户本地工具，无登录鉴权、无发送队列、无历史记录。
+- 同一时间只处理一条发送请求，避免重复点击造成重复发送。
+- 单次文本最多 100 个字符；默认提供商为 FishAudio，默认输出 WAV。
+- 仅支持 OneBot v11 的 HTTP 与正向 WebSocket，不支持反向 WebSocket 服务端模式。
+- 代理仅支持 HTTP / HTTPS，不支持 SOCKS4 / SOCKS5；使用 Clash 等工具时请填写 HTTP 代理端口。
+- WAV 的前导静音是精确音频静音；FishAudio 的 MP3 / OPUS 依赖停顿标签；Edge TTS 固定输出 MP3，不写入静音；其他服务的 MP3 / OPUS 输出直接返回。
+- 火山引擎使用 V1 HTTP 非流式接口，不支持豆包语音合成模型 2.0 音色。
+- Genie TTS 需要本机 Python 环境与 `genie_tts` 包；GSV / GSVI 需要自行运行对应的本地服务。
+- 各服务的模型列表、音色 ID 与接口参数以其官方文档为准；本项目只做请求转发与错误提示，不内置任何 API Key。
+- **测试范围有限**：目前仅实际测试过 FishAudio + SnowLuma（OneBot v11）组合；其余 14 家 TTS 服务和 OneBot 协议端仅完成适配与模拟测试，尚未逐一真实环境验证。
+
+## 许可证
+
+本项目采用 [MIT License](LICENSE)。
