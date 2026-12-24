@@ -102,9 +102,23 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="m17 15.5 2.2 2.2L21 15.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
               发送队列
             </span>
-            <span class="queue-summary" id="queue-summary" aria-live="polite"></span>
+            <div class="queue-head-right">
+              <span class="queue-summary" id="queue-summary" aria-live="polite"></span>
+              <button class="queue-head-btn" id="queue-pause-btn" type="button" hidden>暂停队列</button>
+            </div>
           </div>
           <ol class="queue-list" id="queue-list"></ol>
+          <div class="queue-paused-bar" id="queue-paused-bar" hidden>
+            <span class="queue-paused-text" id="queue-paused-text"></span>
+            <div class="queue-paused-actions" id="queue-paused-failure-actions">
+              <button class="queue-action-btn primary" id="queue-retry-btn" type="button">重试此条</button>
+              <button class="queue-action-btn" id="queue-skip-btn" type="button">跳过并继续</button>
+            </div>
+            <div class="queue-paused-actions" id="queue-paused-manual-actions" hidden>
+              <button class="queue-action-btn primary" id="queue-resume-btn" type="button">继续发送</button>
+              <button class="queue-action-btn" id="queue-clear-btn" type="button">清空排队</button>
+            </div>
+          </div>
         </div>
 
         <div class="compose-actions">

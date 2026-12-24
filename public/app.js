@@ -38,6 +38,15 @@ const els = {
   queueBox: $("queue-box"),
   queueList: $("queue-list"),
   queueSummary: $("queue-summary"),
+  queuePausedBar: $("queue-paused-bar"),
+  queuePausedText: $("queue-paused-text"),
+  queueRetryBtn: $("queue-retry-btn"),
+  queueSkipBtn: $("queue-skip-btn"),
+  queuePauseBtn: $("queue-pause-btn"),
+  queuePausedFailureActions: $("queue-paused-failure-actions"),
+  queuePausedManualActions: $("queue-paused-manual-actions"),
+  queueResumeBtn: $("queue-resume-btn"),
+  queueClearBtn: $("queue-clear-btn"),
   feedback: $("feedback"),
   feedbackTitle: $("feedback-title"),
   feedbackMessage: $("feedback-message"),
@@ -150,6 +159,9 @@ const state = {
   queue: [],
   queueSeq: 0,
   currentQueueId: null,
+  queuePaused: false,
+  pausedItemId: null,
+  pauseRequested: false,
   previewing: false,
   previewUrl: null,
   testSeq: 0,
@@ -632,7 +644,7 @@ function savedTargetOfType(type) {
 }
 
 async function handleQuickTargetSwitch() {
-  if (!state.config || state.switchingTarget) return;
+  if (!state.config || state.switchingTarget || state.processing || state.queuePaused) return;
   const currentType = state.config.onebot.targetType === "user" ? "user" : "group";
   const nextType = currentType === "group" ? "user" : "group";
   const nextLabel = targetTypeLabel(nextType);
@@ -795,13 +807,20 @@ function updateCharCount() {
 
 function setBusyControls() {
   const busy = state.processing || state.previewing;
-  // 队列处理中仍可点击发送把新内容加入队列，因此发送按钮不随 processing 禁用。
-  els.previewBtn.disabled = busy;
-  els.quickTargetTypeBtn.disabled = busy || state.switchingTarget;
-  els.sendBtn.disabled = state.previewing;
+  // 队列处理中仍可点击发送把新内容加入队列；队列暂停时禁用发送按钮，等待用户选择重试或跳过。
+  els.previewBtn.disabled = busy || state.queuePaused;
+  els.quickTargetTypeBtn.disabled = busy || state.queuePaused || state.switchingTarget;
+  els.sendBtn.disabled = state.previewing || state.queuePaused;
   els.sendBtn.classList.toggle("is-busy", state.processing);
-  els.sendBtn.title = state.processing ? "当前队列处理中，点击可将输入框中的文字加入队列" : "";
-  els.sendBtnLabel.textContent = state.processing ? "加入发送队列" : DEFAULT_SEND_LABEL;
+  const pausedTitle = state.pausedItemId
+    ? "发送队列已暂停，请先处理失败的条目"
+    : "发送队列已手动暂停，请先点击「继续发送」或「清空排队」";
+  els.sendBtn.title = state.processing
+    ? "当前队列处理中，点击可将输入框中的文字加入队列"
+    : state.queuePaused
+      ? pausedTitle
+      : "";
+  els.sendBtnLabel.textContent = state.processing ? "加入发送队列" : state.queuePaused ? "队列已暂停" : DEFAULT_SEND_LABEL;
 }
 
 function setSectionStatus(element, message, type = "") {
@@ -1614,124 +1633,316 @@ const QUEUE_STATUS_LABELS = {
   queued: "排队中",
   synthesizing: "合成中",
   sending: "发送中",
+  retrying: "重试中",
   done: "已发送",
   error: "失败",
+  skipped: "已跳过",
 };
+
+// 每条消息失败后自动重试 MAX_AUTO_RETRIES 次；重试仍失败则自动暂停整个队列。
+const MAX_AUTO_RETRIES = 1;
+const RETRY_DELAY_MS = 1000;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function renderQueue() {
   const items = state.queue;
   els.queueBox.hidden = items.length === 0;
+  els.queuePausedBar.hidden = !state.queuePaused;
   if (items.length === 0) {
     els.queueList.replaceChildren();
     els.queueSummary.textContent = "";
+    els.queuePausedText.textContent = "";
+    els.queuePauseBtn.hidden = true;
     return;
   }
   const pending = items.filter((item) => item.status === "queued").length;
   const done = items.filter((item) => item.status === "done").length;
   const failed = items.filter((item) => item.status === "error").length;
+  const skipped = items.filter((item) => item.status === "skipped").length;
+  const pauseRequested = state.pauseRequested && state.processing && pending > 0;
+
+  // 「暂停队列」只在处理中且后面还有排队条目时显示。
+  els.queuePauseBtn.hidden = !(state.processing && pending > 0 && !state.queuePaused);
+  els.queuePauseBtn.disabled = pauseRequested;
+  els.queuePauseBtn.textContent = pauseRequested ? "当前条完成后暂停…" : "暂停队列";
+
   let summary;
   if (state.processing) {
     const currentIndex = items.findIndex((item) => item.id === state.currentQueueId);
     const current = currentIndex >= 0 ? `第 ${currentIndex + 1} / ${items.length} 条` : "";
-    summary = `正在处理${current}${pending > 0 ? ` · 还有 ${pending} 条排队` : ""}`;
-  } else if (failed > 0) {
-    summary = `完成 ${done} 条 · 失败 ${failed} 条`;
+    summary = `正在处理${current}${pending > 0 ? ` · 还有 ${pending} 条排队` : ""}${pauseRequested ? " · 将在当前条完成后暂停" : ""}`;
+  } else if (state.queuePaused) {
+    if (state.pausedItemId) {
+      const pausedIndex = items.findIndex((item) => item.id === state.pausedItemId);
+      summary = `已暂停${pausedIndex >= 0 ? ` · 第 ${pausedIndex + 1} 条重试后仍失败` : ""}${pending > 0 ? ` · 还有 ${pending} 条等待` : ""}`;
+    } else {
+      summary = `已手动暂停 · ${pending} 条等待发送`;
+    }
+  } else if (failed > 0 || skipped > 0) {
+    summary = `完成 ${done} 条${failed > 0 ? ` · 失败 ${failed} 条` : ""}${skipped > 0 ? ` · 跳过 ${skipped} 条` : ""}`;
   } else {
     summary = `已全部发送（${done} 条）`;
   }
   els.queueSummary.textContent = summary;
+
+  const failurePaused = state.queuePaused && Boolean(state.pausedItemId);
+  const manualPaused = state.queuePaused && !state.pausedItemId;
+  els.queuePausedFailureActions.hidden = !failurePaused;
+  els.queuePausedManualActions.hidden = !manualPaused;
+
+  if (failurePaused) {
+    const pausedItem = items.find((item) => item.id === state.pausedItemId) ?? items.find((item) => item.status === "error");
+    els.queuePausedText.textContent = pausedItem
+      ? `「${pausedItem.text}」自动重试 ${MAX_AUTO_RETRIES} 次后仍失败：${pausedItem.error || "发送失败"}。队列已暂停，请选择重试此条或跳过并继续。`
+      : "队列已暂停，请选择重试或跳过。";
+  } else if (manualPaused) {
+    els.queuePausedText.textContent = `队列已手动暂停，还有 ${pending} 条等待发送。可以继续发送，也可以删除单条或清空排队消息。`;
+  } else {
+    els.queuePausedText.textContent = "";
+  }
+
   els.queueList.innerHTML = items
     .map((item, index) => {
-      const label = QUEUE_STATUS_LABELS[item.status] ?? item.status;
+      const label =
+        item.status === "retrying"
+          ? `重试中（${item.retryCount}/${MAX_AUTO_RETRIES}）`
+          : QUEUE_STATUS_LABELS[item.status] ?? item.status;
       const tip = item.status === "error" && item.error ? `${item.text}\n失败原因：${item.error}` : item.text;
+      const removeBtn =
+        item.status === "queued"
+          ? `<button type="button" class="queue-item-del" data-remove-id="${item.id}" title="从队列中删除这条排队消息">删除</button>`
+          : "";
       return (
         `<li class="queue-item" data-status="${escapeAttr(item.status)}" title="${escapeAttr(tip)}">` +
         `<span class="queue-item-index">${index + 1}</span>` +
         `<span class="queue-item-text">${escapeHtml(item.text)}</span>` +
         `<span class="queue-item-status">${escapeHtml(label)}</span>` +
+        removeBtn +
         `</li>`
       );
     })
     .join("");
 }
-
 async function processQueue() {
-  if (state.processing) return;
+  if (state.processing || state.queuePaused) return;
   state.processing = true;
   setBusyControls();
   renderQueue();
 
   try {
-    while (true) {
+    while (!state.queuePaused && !state.pauseRequested) {
       const item = state.queue.find((entry) => entry.status === "queued");
       if (!item) break;
+
       state.currentQueueId = item.id;
-      item.status = "synthesizing";
-      renderQueue();
-
-      closePreview();
-      hideFeedback();
-      resetSteps();
-      setStep(els.stepInput, "done");
-      setStep(els.stepSynth, "active");
-      setStep(els.stepSend, "idle");
-      setBusyControls();
-
+      item.attempts = 0;
+      item.retryCount = 0;
+      item.error = "";
       let result = null;
       let failure = null;
-      try {
-        result = await sendWithProgress(item.text, (event) => {
-          if (event.type === "progress" && event.stage === "synthesizing") {
-            setStep(els.stepInput, "done");
-            setStep(els.stepSynth, "active");
-            setStep(els.stepSend, "idle");
-            if (item.status !== "synthesizing") {
-              item.status = "synthesizing";
+
+      // 初次尝试 + 最多 MAX_AUTO_RETRIES 次自动重试。
+      while (true) {
+        item.attempts += 1;
+        item.status = item.attempts > 1 ? "retrying" : "synthesizing";
+        renderQueue();
+
+        closePreview();
+        hideFeedback();
+        resetSteps();
+        setStep(els.stepInput, "done");
+        setStep(els.stepSynth, "active");
+        setStep(els.stepSend, "idle");
+        setBusyControls();
+
+        result = null;
+        failure = null;
+        try {
+          result = await sendWithProgress(item.text, (event) => {
+            if (event.type === "progress" && event.stage === "synthesizing") {
+              setStep(els.stepInput, "done");
+              setStep(els.stepSynth, "active");
+              setStep(els.stepSend, "idle");
+              if (item.status !== "synthesizing") {
+                item.status = "synthesizing";
+                renderQueue();
+              }
+            } else if (event.type === "progress" && event.stage === "sending") {
+              setStep(els.stepInput, "done");
+              setStep(els.stepSynth, "done");
+              setStep(els.stepSend, "active");
+              item.status = "sending";
               renderQueue();
             }
-          } else if (event.type === "progress" && event.stage === "sending") {
-            setStep(els.stepInput, "done");
-            setStep(els.stepSynth, "done");
-            setStep(els.stepSend, "active");
-            item.status = "sending";
-            renderQueue();
-          }
-        });
-      } catch (error) {
-        failure = error;
+          });
+        } catch (error) {
+          failure = error;
+        }
+
+        if (!failure) break;
+        item.error = failure.message || "发送失败";
+        if (item.attempts > MAX_AUTO_RETRIES) break;
+
+        item.retryCount = item.attempts;
+        item.status = "retrying";
+        if (els.stepSynth.dataset.state === "active") setStep(els.stepSynth, "error");
+        else setStep(els.stepSend, "error");
+        showFeedback(
+          "info",
+          "发送失败，正在自动重试",
+          `${item.error} · ${Math.round(RETRY_DELAY_MS / 100) / 10} 秒后进行第 ${item.attempts} 次自动重试（最多 ${MAX_AUTO_RETRIES} 次）`,
+        );
+        renderQueue();
+        await sleep(RETRY_DELAY_MS);
       }
 
       state.currentQueueId = null;
+
       if (failure) {
         item.status = "error";
-        item.error = failure.message || "发送失败";
         if (els.stepSynth.dataset.state === "active") setStep(els.stepSynth, "error");
         else setStep(els.stepSend, "error");
-        showFeedback("error", "语音发送失败", item.error || "请检查设置后重试");
-      } else {
-        item.status = "done";
-        setStep(els.stepInput, "done");
-        setStep(els.stepSynth, "done");
-        setStep(els.stepSend, "done");
-        showFeedback("success", "语音发送成功", describeSuccess(result));
-        showToast("语音已发送");
-        setStatus(els.onebotStatus, els.onebotStatusText, "ok", "OneBot 已连接");
+        state.queuePaused = true;
+        state.pausedItemId = item.id;
+        setBusyControls();
+        renderQueue();
+        showFeedback(
+          "error",
+          "语音发送失败，队列已暂停",
+          `${item.error}（已自动重试 ${MAX_AUTO_RETRIES} 次后仍失败，请在发送队列中选择「重试此条」或「跳过并继续」）`,
+        );
+        showToast("自动重试失败，发送队列已暂停");
+        break;
       }
+
+      item.status = "done";
+      item.error = "";
+      setStep(els.stepInput, "done");
+      setStep(els.stepSynth, "done");
+      setStep(els.stepSend, "done");
+      showFeedback("success", "语音发送成功", describeSuccess(result));
+      showToast("语音已发送");
+      setStatus(els.onebotStatus, els.onebotStatusText, "ok", "OneBot 已连接");
       renderQueue();
     }
   } finally {
     state.processing = false;
     state.currentQueueId = null;
+    if (state.pauseRequested) {
+      state.pauseRequested = false;
+      const remaining = state.queue.filter((entry) => entry.status === "queued").length;
+      if (remaining > 0 && !state.queuePaused) {
+        state.queuePaused = true;
+        state.pausedItemId = null;
+        showToast(`队列已手动暂停，还有 ${remaining} 条等待发送`);
+      }
+    }
     setBusyControls();
     renderQueue();
-    const failedCount = state.queue.filter((entry) => entry.status === "error").length;
-    if (failedCount > 0 && state.queue.length > 1) {
-      showToast(`发送队列处理完成，${failedCount} 条失败`);
+    if (!state.queuePaused) {
+      const failedCount = state.queue.filter((entry) => entry.status === "error").length;
+      if (failedCount > 0 && state.queue.length > 1) {
+        showToast(`发送队列处理完成，${failedCount} 条失败`);
+      }
     }
   }
 }
 
+function handleQueueRetry() {
+  if (state.processing || !state.queuePaused) return;
+  const item =
+    state.queue.find((entry) => entry.id === state.pausedItemId) ?? state.queue.find((entry) => entry.status === "error");
+  state.queuePaused = false;
+  state.pausedItemId = null;
+  if (item) {
+    item.status = "queued";
+    item.error = "";
+    item.attempts = 0;
+    item.retryCount = 0;
+    renderQueue();
+    setBusyControls();
+    void processQueue();
+    return;
+  }
+  renderQueue();
+  setBusyControls();
+}
+
+function handleQueueSkip() {
+  if (state.processing || !state.queuePaused) return;
+  const item =
+    state.queue.find((entry) => entry.id === state.pausedItemId) ?? state.queue.find((entry) => entry.status === "error");
+  if (item) item.status = "skipped";
+  state.queuePaused = false;
+  state.pausedItemId = null;
+  renderQueue();
+  setBusyControls();
+  if (state.queue.some((entry) => entry.status === "queued")) {
+    void processQueue();
+  } else {
+    showToast("已跳过失败的条目");
+  }
+}
+
+function handleQueuePauseClick() {
+  if (!state.processing || state.queuePaused || state.pauseRequested) return;
+  const pending = state.queue.filter((entry) => entry.status === "queued").length;
+  if (pending === 0) return;
+  state.pauseRequested = true;
+  renderQueue();
+  showToast("将在当前条目完成后暂停队列");
+}
+
+function handleQueueResume() {
+  if (state.processing || !state.queuePaused || state.pausedItemId) return;
+  state.queuePaused = false;
+  state.pauseRequested = false;
+  renderQueue();
+  setBusyControls();
+  if (state.queue.some((entry) => entry.status === "queued")) {
+    showToast("已继续发送队列");
+    void processQueue();
+  }
+}
+
+function handleQueueClear() {
+  if (state.processing || !state.queuePaused || state.pausedItemId) return;
+  const waiting = state.queue.filter((entry) => entry.status === "queued").length;
+  state.queue = state.queue.filter((entry) => entry.status !== "queued");
+  state.queuePaused = false;
+  state.pauseRequested = false;
+  renderQueue();
+  setBusyControls();
+  showToast(waiting > 0 ? `已清空排队中的 ${waiting} 条消息` : "没有排队中的消息");
+}
+
+function handleQueueItemRemove(event) {
+  const button = event.target instanceof HTMLElement ? event.target.closest("[data-remove-id]") : null;
+  if (!button) return;
+  const id = Number(button.dataset.removeId);
+  const index = state.queue.findIndex((entry) => entry.id === id && entry.status === "queued");
+  if (index < 0) return;
+  const [removed] = state.queue.splice(index, 1);
+  if (state.queuePaused && !state.pausedItemId && !state.queue.some((entry) => entry.status === "queued")) {
+    // 手动暂停状态下删光了排队消息，自动恢复空闲状态。
+    state.queuePaused = false;
+    state.pauseRequested = false;
+  }
+  renderQueue();
+  setBusyControls();
+  const preview = removed.text.length > 14 ? `${removed.text.slice(0, 14)}…` : removed.text;
+  showToast(`已删除排队消息：${preview}`);
+}
 async function handleSend() {
+  if (state.queuePaused) {
+    showToast(
+      state.pausedItemId
+        ? "发送队列已暂停，请先点击「重试此条」或「跳过并继续」"
+        : "发送队列已手动暂停，请先点击「继续发送」或「清空排队」",
+    );
+    els.textInput.focus();
+    return;
+  }
   const text = els.textInput.value.trim();
   if (!text) {
     if (state.processing) {
@@ -1755,7 +1966,7 @@ async function handleSend() {
     // 新一轮发送：清掉上一轮已经结束的记录。
     state.queue = state.queue.filter((item) => item.status === "queued");
   }
-  const item = { id: ++state.queueSeq, text, status: "queued", error: "" };
+  const item = { id: ++state.queueSeq, text, status: "queued", error: "", attempts: 0, retryCount: 0 };
   state.queue.push(item);
 
   // 点击发送后立即清空输入框，可直接继续输入下一条。
@@ -1773,6 +1984,10 @@ async function handleSend() {
 }
 async function handlePreview() {
   if (state.previewing) return;
+  if (state.queuePaused) {
+    showToast(state.pausedItemId ? "发送队列已暂停，请先处理失败的条目" : "发送队列已手动暂停，请先继续发送或清空排队");
+    return;
+  }
   if (state.processing) {
     showToast("发送队列正在处理中，请稍候");
     return;
@@ -1830,7 +2045,7 @@ async function handlePreview() {
 function handleTextInput() {
   updateCharCount();
   if (state.previewUrl || !els.previewBox.hidden) closePreview();
-  if (!state.processing) {
+  if (!state.processing && !state.queuePaused) {
     resetSteps();
     hideFeedback();
     // 开始输入下一条时，收起上一轮已经结束的队列记录。
@@ -1847,6 +2062,12 @@ function bindEvents() {
   els.targetBannerMain.addEventListener("click", openSettings);
   els.targetEditBtn.addEventListener("click", openSettings);
   els.quickTargetTypeBtn.addEventListener("click", handleQuickTargetSwitch);
+  els.queueRetryBtn.addEventListener("click", handleQueueRetry);
+  els.queueSkipBtn.addEventListener("click", handleQueueSkip);
+  els.queuePauseBtn.addEventListener("click", handleQueuePauseClick);
+  els.queueResumeBtn.addEventListener("click", handleQueueResume);
+  els.queueClearBtn.addEventListener("click", handleQueueClear);
+  els.queueList.addEventListener("click", handleQueueItemRemove);
   els.settingsClose.addEventListener("click", handleCancelAndClose);
   els.saveCloseSettings.addEventListener("click", handleSaveAndClose);
   els.cancelCloseSettings.addEventListener("click", handleCancelAndClose);
