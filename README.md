@@ -36,7 +36,7 @@ OneBot 协议端由你自己运行，本项目不打包、不安装、不修改�
 | OpenAI TTS(API) | API | `tts-1` + `alloy` | WAV / MP3 / OPUS | 支持兼容 `/audio/speech` 的中转地址 |
 | StepFun TTS(API) | API | `stepaudio-3-tts` + `wenrounvsheng` | WAV | OpenAI 兼容接口 |
 | DeepSeek TTS(API) | API | `stella`（女声）/ `tide`（男声） | WAV | 官方 `/v1/tools/tts`，不支持调节语速 |
-| MiMo TTS(API) | API | `mimo-v2.5-tts` + `mimo_default` | WAV / MP3 | 支持风格提示、方言与参考文本 |
+| MiMo TTS(API) | API | `mimo-v2.5-tts` + `mimo_default`；可选 VoiceClone / VoiceDesign | WAV / MP3 | 支持风格提示、方言与参考文本；模型列表含全部 4 个 V2.5 语音模型（ASR 为语音识别，不用于合成） |
 | Genie TTS | 本地 | 角色 `mika` | WAV | 调用本机 Python 中安装的 `genie_tts`，需自行部署模型 |
 | Edge TTS | 免费在线 | `zh-CN-XiaoxiaoNeural` | MP3 | 无需 API Key，需要能访问微软在线朗读服务 |
 | GSV TTS(Local) | 本地 | GPT-SoVITS `api_v2.py`（默认 `127.0.0.1:9880`） | WAV / MP3 | 需填写参考音频路径与参考文本 |
@@ -131,7 +131,7 @@ http://127.0.0.1:5000
 - **OpenAI TTS(API)**：在 <https://platform.openai.com/api-keys> 创建 API Key。Base URL 需包含版本路径（默认 `https://api.openai.com/v1`），兼容 `/audio/speech` 的中转服务也可以直接使用。
 - **StepFun TTS(API)**：在阶跃星辰开放平台创建 API Key，默认模型 `stepaudio-3-tts`、音色 `wenrounvsheng`，接口返回 WAV。
 - **DeepSeek TTS(API)**：在 <https://platform.deepseek.com/api_keys> 创建 API Key，音色为 `stella`（女声）或 `tide`（男声），可选是否过滤 Markdown；接口不支持语速调节。
-- **MiMo TTS(API)**：在小米 MiMo 开放平台创建 API Key。`mimo-v2.5-tts` 需要音色（`mimo_default` / `default_zh` / `default_en` 等），`mimo-v2.5-tts-voicedesign` 不需要音色；风格提示与方言会写入开头的 `<style>…</style>`。
+- **MiMo TTS(API)**：在小米 MiMo 开放平台创建 API Key。模型下拉列表包含 `mimo-v2.5-tts`（默认，需要音色，如 `mimo_default` / `default_zh` / `default_en`）、`mimo-v2.5-tts-voiceclone`（音色克隆，需在「音色样本文件」填写本机 wav / mp3 文件路径，Base64 后不超过 10 MB，工具会读取并转成 `data:audio/…;base64,…` 作为 `audio.voice`）、`mimo-v2.5-tts-voicedesign`（音色设计，不需要音色，需在「参考文本 / 音色描述」中填写音色设计描述，如「温柔的年轻女声」）；列表里同时列出了 `mimo-v2.5-asr`，它是语音识别模型，不能用于本工具的语音合成。风格提示与方言会写入开头的 `<style>…</style>`。
 - **Genie TTS**：需要本机 Python 环境已安装 `genie_tts` 包并准备好角色模型。在设置中填写 Python 命令（如 `python` 或虚拟环境里的 `python.exe`）、角色名称、语言、可选的 ONNX 模型目录 / 参考音频 / 参考文本。合成时由本工具启动 Python 子进程生成 WAV。
 - **Edge TTS**：免费、无需 API Key，默认音色 `zh-CN-XiaoxiaoNeural`，原生输出 MP3（所以该服务的格式固定为 MP3）。需要能访问 `speech.platform.bing.com`；网络不通时可在该服务里填写 HTTP / HTTPS 代理。
 - **GSV TTS(Local)**：先启动 GPT-SoVITS 的 `api_v2.py`（默认端口 9880），填写 API 地址、参考音频路径、参考音频文本与语言；可选填写 GPT / SoVITS 权重路径，工具会在合成前调用 `/set_gpt_weights`、`/set_sovits_weights` 切换模型。

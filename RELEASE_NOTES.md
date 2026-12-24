@@ -29,6 +29,7 @@
 
 - 支持 **16 家语音合成服务**：FishAudio、OpenAI、StepFun、DeepSeek、MiMo、Genie、Edge、GSV、GSVI、阿里云百炼、Azure、MiniMax、火山引擎、Gemini、ElevenLabs，以及用于接入未覆盖第三方接口的 **自定义 TTS(API)**。
 - **新增自定义供应商**：在提供商列表选择「自定义 TTS(API)」，填写完整请求地址、API Key（可选）与 JSON 请求体模板（支持 `{{text}}`、`{{model}}`、`{{voice}}`、`{{format}}`、`{{speed}}`、`{{apiKey}}` 占位符），并按需设置鉴权请求头、API Key 前缀与附加请求头，即可接入列表中没有的第三方 HTTP 语音接口；支持直接返回音频，或从 JSON 响应的指定字段读取 Base64（含 data URL）/ 音频 URL，WAV 输出同样自动加入 0.5 秒前导静音。
+- **MiMo 模型补全**：MiMo TTS(API) 的模型列表加入全部 V2.5 语音模型：`mimo-v2.5-tts`、`mimo-v2.5-tts-voiceclone`、`mimo-v2.5-tts-voicedesign`、`mimo-v2.5-asr`。其中 VoiceClone 支持填写本机 wav / mp3 音色样本文件（读取后转成 data URL，≤ 10 MB）；VoiceDesign 在「参考文本 / 音色描述」中填写音色设计描述；`mimo-v2.5-asr` 是语音识别模型，仅列入模型列表，不能用于语音合成。
 - 设置页使用提供商卡片切换，每家服务的配置独立保存、互不覆盖；每家服务均可单独「测试连接」。
 - 每个 API 服务支持自定义 API Base URL、HTTP / HTTPS 代理与请求超时。
 - 每次合成自动在语音开头加入固定的 **0.5 秒**前导延迟：WAV 写入精确静音；FishAudio 的 MP3 / OPUS 使用停顿标签。

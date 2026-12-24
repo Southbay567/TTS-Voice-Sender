@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { EventEmitter } from "node:events";
 import { synthesizeSpeech, TTS_ADAPTERS } from "../src/tts.mjs";
 import { PROVIDER_CATALOG, defaultProvidersConfig, getProvider } from "../src/providers/catalog.mjs";
@@ -37,6 +39,10 @@ test("服务目录与适配器一一对应，共 16 家", () => {
     for (const field of entry.fields) {
       assert.ok(Object.hasOwn(defaults[entry.id], field.key), `${entry.id}.${field.key}`);
     }
+  }
+  const mimoModels = getProvider("mimo").fields.find((field) => field.key === "model").list;
+  for (const id of ["mimo-v2.5-tts", "mimo-v2.5-tts-voiceclone", "mimo-v2.5-tts-voicedesign", "mimo-v2.5-asr"]) {
+    assert.ok(mimoModels.includes(id), id);
   }
 });
 
@@ -192,6 +198,59 @@ test("MiMo TTS：构造 style 标签、参考文本与 audio 参数", async () =
   });
   assert.deepEqual(calls[1].body.messages, [{ role: "assistant", content: "<style>唱歌</style>你好" }]);
   assert.deepEqual(calls[1].body.audio, { format: "mp3" });
+
+  const sampleDir = fs.mkdtempSync(path.join(os.tmpdir(), "tts-mimo-voice-"));
+  try {
+    const samplePath = path.join(sampleDir, "voice.wav");
+    const sampleAudio = makeWav(Buffer.from([9, 8, 7, 6]));
+    fs.writeFileSync(samplePath, sampleAudio);
+    await synthesizeSpeech({
+      ttsConfig: makeTts("mimo", {
+        apiKey: "mimo-key",
+        model: "mimo-v2.5-tts-voiceclone",
+        voice: "mimo_default",
+        voiceSamplePath: samplePath,
+        seedText: "温柔一点",
+        format: "wav",
+      }),
+      text: "你好",
+      fetchImpl,
+      random: () => 0,
+    });
+    assert.equal(calls[2].body.model, "mimo-v2.5-tts-voiceclone");
+    assert.deepEqual(calls[2].body.messages, [
+      { role: "user", content: "温柔一点" },
+      { role: "assistant", content: "你好" },
+    ]);
+    assert.equal(calls[2].body.audio.format, "wav");
+    assert.equal(calls[2].body.audio.voice, `data:audio/wav;base64,${sampleAudio.toString("base64")}`);
+
+    await assert.rejects(
+      () =>
+        synthesizeSpeech({
+          ttsConfig: makeTts("mimo", { apiKey: "mimo-key", model: "mimo-v2.5-tts-voiceclone", voiceSamplePath: path.join(sampleDir, "missing.wav") }),
+          text: "你好",
+          fetchImpl,
+        }),
+      (error) => error instanceof AppError && error.code === "TTS_VOICE_SAMPLE_NOT_FOUND",
+    );
+  } finally {
+    fs.rmSync(sampleDir, { recursive: true, force: true });
+  }
+
+  await assert.rejects(
+    () =>
+      synthesizeSpeech({
+        ttsConfig: makeTts("mimo", { apiKey: "mimo-key", model: "mimo-v2.5-tts-voiceclone", voiceSamplePath: "" }),
+        text: "你好",
+        fetchImpl,
+      }),
+    (error) => error instanceof AppError && error.code === "TTS_CONFIG_INCOMPLETE",
+  );
+  await assert.rejects(
+    () => synthesizeSpeech({ ttsConfig: makeTts("mimo", { apiKey: "mimo-key", model: "mimo-v2.5-asr" }), text: "你好", fetchImpl }),
+    (error) => error instanceof AppError && error.code === "TTS_MODEL_UNSUPPORTED" && /语音识别模型/.test(error.message),
+  );
 });
 
 test("GSV TTS(Local)：设置权重、调用 api_v2 /tts 并缓存权重", async () => {
