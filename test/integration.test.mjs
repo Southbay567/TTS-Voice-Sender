@@ -520,3 +520,87 @@ test("取消正在处理的发送请求：中止上游合成、不调用 OneBot 
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test("试听复用：/api/send 携带试听音频时跳过 TTS，直接发送到 OneBot", async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "tts-sender-reuse-"));
+  const configPath = path.join(tempDir, "config.json");
+  const previewAudio = makeWav(Buffer.from([5, 6, 7, 8]));
+  let ttsRequests = 0;
+  const oneBotSends = [];
+
+  const ttsServer = http.createServer(async (req, res) => {
+    ttsRequests += 1;
+    await readBody(req);
+    res.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": previewAudio.length });
+    res.end(previewAudio);
+  });
+  const oneBotServer = http.createServer(async (req, res) => {
+    const raw = await readBody(req);
+    const action = req.url.split("?")[0].replace(/^\//, "");
+    if (action === "send_group_msg") oneBotSends.push(JSON.parse(raw));
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ status: "ok", retcode: 0, data: action === "send_group_msg" ? { message_id: 9001 } : null }));
+  });
+
+  const ttsUrl = await listen(ttsServer);
+  const oneBotUrl = await listen(oneBotServer);
+  const app = createApp({ configPath, logger: { info() {}, error() {} } });
+  const appUrl = await listen(app.server);
+
+  try {
+    let response = await fetch(`${appUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tts: {
+          provider: "openai",
+          providers: { openai: { baseUrl: `${ttsUrl}/v1`, apiKey: "k", model: "tts-1", voice: "alloy", format: "wav" } },
+        },
+        onebot: { transport: "http", httpUrl: oneBotUrl, targetType: "group", targetId: "123456", targetName: "测试群" },
+      }),
+    });
+    assert.equal(response.status, 200);
+
+    // 1) 直接提交试听音频（Base64）：跳过 TTS 合成，直接发到 OneBot
+    response = await fetch(`${appUrl}/api/send`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
+      body: JSON.stringify({ text: "复用试听语音", audio: previewAudio.toString("base64"), mimeType: "audio/wav" }),
+    });
+    assert.equal(response.status, 200);
+    const bodyText = await response.text();
+    assert.match(bodyText, /"stage":"sending"/);
+    assert.doesNotMatch(bodyText, /"stage":"synthesizing"/);
+    assert.match(bodyText, /"reusedPreview":true/);
+    assert.equal(ttsRequests, 0, "复用试听音频时不应再请求 TTS");
+    assert.equal(oneBotSends.length, 1);
+    assert.equal(oneBotSends[0].message[0].data.file, `base64://${previewAudio.toString("base64")}`);
+
+    // 2) 普通文字发送仍然走 TTS 合成
+    response = await fetch(`${appUrl}/api/send`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "正常合成" }),
+    });
+    assert.equal(response.status, 200);
+    assert.equal(ttsRequests, 1);
+    assert.equal(oneBotSends.length, 2);
+
+    // 3) 非法音频数据会被拒绝
+    response = await fetch(`${appUrl}/api/send`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "坏音频", audio: "not-base64!!!" }),
+    });
+    assert.equal(response.status, 400);
+    const errorPayload = await response.json();
+    assert.equal(errorPayload.error.code, "AUDIO_INVALID");
+    assert.equal(ttsRequests, 1);
+    assert.equal(oneBotSends.length, 2);
+  } finally {
+    await close(app.server);
+    await close(ttsServer);
+    await close(oneBotServer);
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

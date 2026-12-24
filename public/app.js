@@ -182,6 +182,8 @@ const state = {
   pauseRequested: false,
   previewing: false,
   previewUrl: null,
+  previewBlob: null,
+  previewText: "",
   quickSendShortcut: { ctrl: true, alt: false, shift: false, meta: false, code: "Enter" },
   recordingShortcut: false,
   testSeq: 0,
@@ -1047,6 +1049,12 @@ function closePreview() {
   els.previewBox.hidden = true;
 }
 
+// 试听成功后缓存音频 Blob 与对应文字；发送时文字未变就直接复用，不再重复请求 TTS。
+function clearPreviewCache() {
+  state.previewBlob = null;
+  state.previewText = "";
+}
+
 function updateCharCount() {
   const maxLength = state.config?.limits?.maxTextLength ?? 100;
   const length = els.textInput.value.length;
@@ -1411,6 +1419,7 @@ function applySavedConfig(config, section = null) {
   renderConfig();
   syncSecretUiFromConfig(section);
   closePreview();
+  clearPreviewCache();
   resetSteps();
   hideFeedback();
   setBusyControls();
@@ -1822,14 +1831,30 @@ function parseSseLine(line, onEvent) {
   onEvent(payload);
 }
 
-async function sendWithProgress(text, onEvent, signal) {
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result ?? "");
+      const comma = result.indexOf(",");
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error || new Error("读取试听音频失败"));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function sendWithProgress(text, onEvent, signal, audioPayload = null) {
+  const payload = audioPayload
+    ? { text, audio: audioPayload.base64, mimeType: audioPayload.mimeType || "audio/wav" }
+    : { text };
   const response = await fetch("/api/send", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Accept: "application/x-ndjson",
     },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify(payload),
     signal,
   });
 
@@ -1881,7 +1906,8 @@ function describeSuccess(result) {
   const name = target.name ? `「${target.name}」` : "";
   const id = target.id ? `（${target.id}）` : "";
   const messageId = result.messageId != null ? ` · 消息 ID ${result.messageId}` : "";
-  return `已发送到${targetTypeLabel(target.type)}${name}${id}${messageId} · 合成 ${formatMs(result.synthMs)} · 总计 ${formatMs(result.totalMs)}`;
+  const synthPart = result.reusedPreview ? "使用试听音频" : `合成 ${formatMs(result.synthMs)}`;
+  return `已发送到${targetTypeLabel(target.type)}${name}${id}${messageId} · ${synthPart} · 总计 ${formatMs(result.totalMs)}`;
 }
 
 const QUEUE_STATUS_LABELS = {
@@ -2034,16 +2060,17 @@ async function processQueue() {
 
       // 初次尝试 + 最多 MAX_AUTO_RETRIES 次自动重试。
       while (true) {
+        const usesPreviewAudio = Boolean(item.audioBlob);
         item.attempts += 1;
-        item.status = item.attempts > 1 ? "retrying" : "synthesizing";
+        item.status = item.attempts > 1 ? "retrying" : usesPreviewAudio ? "sending" : "synthesizing";
         renderQueue();
 
         closePreview();
         hideFeedback();
         resetSteps();
         setStep(els.stepInput, "done");
-        setStep(els.stepSynth, "active");
-        setStep(els.stepSend, "idle");
+        setStep(els.stepSynth, usesPreviewAudio ? "done" : "active");
+        setStep(els.stepSend, usesPreviewAudio ? "active" : "idle");
         setBusyControls();
 
         result = null;
@@ -2051,34 +2078,46 @@ async function processQueue() {
         const controller = new AbortController();
         state.currentAbort = controller;
         try {
-          result = await sendWithProgress(
-            item.text,
-            (event) => {
-              if (controller.signal.aborted || item.abortAction) return;
-              if (event.type === "progress" && event.stage === "synthesizing") {
-                setStep(els.stepInput, "done");
-                setStep(els.stepSynth, "active");
-                setStep(els.stepSend, "idle");
-                if (item.status !== "synthesizing") {
-                  item.status = "synthesizing";
+          // 复用试听音频：只做一次 Base64 转换，重试时继续使用，不再请求 TTS 合成。
+          let audioPayload = null;
+          if (usesPreviewAudio) {
+            if (!item.audioBase64) item.audioBase64 = await blobToBase64(item.audioBlob);
+            audioPayload = { base64: item.audioBase64, mimeType: item.audioBlob.type || "audio/wav" };
+          }
+          if (item.abortAction || controller.signal.aborted) {
+            cancelled = true;
+          } else {
+            result = await sendWithProgress(
+              item.text,
+              (event) => {
+                if (controller.signal.aborted || item.abortAction) return;
+                if (event.type === "progress" && event.stage === "synthesizing") {
+                  setStep(els.stepInput, "done");
+                  setStep(els.stepSynth, "active");
+                  setStep(els.stepSend, "idle");
+                  if (item.status !== "synthesizing") {
+                    item.status = "synthesizing";
+                    renderQueue();
+                  }
+                } else if (event.type === "progress" && event.stage === "sending") {
+                  setStep(els.stepInput, "done");
+                  setStep(els.stepSynth, "done");
+                  setStep(els.stepSend, "active");
+                  item.status = "sending";
                   renderQueue();
                 }
-              } else if (event.type === "progress" && event.stage === "sending") {
-                setStep(els.stepInput, "done");
-                setStep(els.stepSynth, "done");
-                setStep(els.stepSend, "active");
-                item.status = "sending";
-                renderQueue();
-              }
-            },
-            controller.signal,
-          );
+              },
+              controller.signal,
+              audioPayload,
+            );
+          }
         } catch (error) {
           failure = error;
         } finally {
           if (state.currentAbort === controller) state.currentAbort = null;
         }
 
+        if (cancelled) break;
         if (!failure) break;
         if (item.abortAction || controller.signal.aborted) {
           cancelled = true;
@@ -2363,11 +2402,26 @@ async function handleSend() {
     return;
   }
 
+  // 刚试听过且文字没有改变：直接复用试听音频发送，不再请求语音服务重复合成。
+  const previewAudioBlob =
+    state.previewBlob && state.previewText && state.previewText === text ? state.previewBlob : null;
+  clearPreviewCache();
+  if (previewAudioBlob) closePreview();
+
   if (!state.processing) {
     // 新一轮发送：清掉上一轮已经结束的记录。
     state.queue = state.queue.filter((item) => item.status === "queued");
   }
-  const item = { id: ++state.queueSeq, text, status: "queued", error: "", attempts: 0, retryCount: 0 };
+  const item = {
+    id: ++state.queueSeq,
+    text,
+    status: "queued",
+    error: "",
+    attempts: 0,
+    retryCount: 0,
+    audioBlob: previewAudioBlob,
+    audioBase64: "",
+  };
   state.queue.push(item);
 
   // 点击发送后立即清空输入框，可直接继续输入下一条。
@@ -2405,6 +2459,7 @@ async function handlePreview() {
     return;
   }
 
+  clearPreviewCache();
   closePreview();
   hideFeedback();
   resetSteps();
@@ -2424,6 +2479,8 @@ async function handlePreview() {
       throw new Error(data?.error?.message || `试听生成失败（${response.status}）`);
     }
     const blob = await response.blob();
+    state.previewBlob = blob;
+    state.previewText = text;
     state.previewUrl = URL.createObjectURL(blob);
     els.previewAudio.src = state.previewUrl;
     const elapsed = Math.round(performance.now() - startedAt);

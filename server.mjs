@@ -13,6 +13,9 @@ const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PUBLIC_DIR = path.join(MODULE_DIR, "public");
 const DEFAULT_CONFIG_PATH = path.join(MODULE_DIR, "data", "config.json");
 const MAX_JSON_BYTES = 64 * 1024;
+const MAX_SEND_BODY_BYTES = 32 * 1024 * 1024;
+const MAX_DIRECT_AUDIO_BYTES = 20 * 1024 * 1024;
+const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
 const TTS_TEST_TEXT = "你好，这是一次连接测试。";
 const APP_VERSION = (() => {
   try {
@@ -91,6 +94,24 @@ async function readJsonBody(req, maxBytes = MAX_JSON_BYTES) {
   } catch {
     throw new AppError("请求 JSON 格式不正确", { status: 400, code: "INVALID_JSON" });
   }
+}
+
+// 直接发送试听音频时，请求体里携带 Base64 音频数据；空值表示仍走正常文字合成。
+function decodeDirectAudio(value) {
+  if (typeof value !== "string") return null;
+  const cleaned = value.replace(/\s+/g, "");
+  if (!cleaned) return null;
+  if (!BASE64_PATTERN.test(cleaned)) {
+    throw new AppError("试听音频数据格式不正确", { status: 400, code: "AUDIO_INVALID" });
+  }
+  const audio = Buffer.from(cleaned, "base64");
+  if (!audio.length) {
+    throw new AppError("试听音频数据为空", { status: 400, code: "AUDIO_INVALID" });
+  }
+  if (audio.length > MAX_DIRECT_AUDIO_BYTES) {
+    throw new AppError("试听音频过大，无法直接发送", { status: 413, code: "AUDIO_TOO_LARGE" });
+  }
+  return audio;
 }
 
 function safePathSegment(pathname) {
@@ -299,8 +320,14 @@ export function createApp({
           await previous;
           if (abortController.signal.aborted) return;
 
-          const body = await readJsonBody(req);
-          const text = prepareText(body.text);
+          const body = await readJsonBody(req, MAX_SEND_BODY_BYTES);
+          const directAudio = decodeDirectAudio(body?.audio);
+          // 直接发送试听音频时，text 仅用于日志，可省略；正常流程仍要求填写文字。
+          const text = directAudio
+            ? typeof body?.text === "string" && body.text.trim()
+              ? prepareText(body.text)
+              : ""
+            : prepareText(body?.text);
           const config = store.get();
           const view = publicConfig(config);
           if (!view.ready) {
@@ -323,21 +350,30 @@ export function createApp({
               "X-Accel-Buffering": "no",
               ...securityHeaders("application/x-ndjson"),
             });
-            writeNdjson(res, {
-              type: "progress",
-              stage: "synthesizing",
-              message: `正在请求 ${getProvider(config.tts.provider)?.name ?? "语音服务"} 合成语音…`,
-            });
+            if (!directAudio) {
+              writeNdjson(res, {
+                type: "progress",
+                stage: "synthesizing",
+                message: `正在请求 ${getProvider(config.tts.provider)?.name ?? "语音服务"} 合成语音…`,
+              });
+            }
           }
 
-          const synthStarted = Date.now();
-          const speech = await synthesizeSpeech({
-            ttsConfig: config.tts,
-            text,
-            ...ttsOptions,
-            signal: abortController.signal,
-          });
-          const synthMs = Date.now() - synthStarted;
+          let speech;
+          let synthMs = 0;
+          if (directAudio) {
+            // 复用刚试听过的音频，跳过语音合成，直接发送到 OneBot。
+            speech = { audio: directAudio, mimeType: "application/octet-stream" };
+          } else {
+            const synthStarted = Date.now();
+            speech = await synthesizeSpeech({
+              ttsConfig: config.tts,
+              text,
+              ...ttsOptions,
+              signal: abortController.signal,
+            });
+            synthMs = Date.now() - synthStarted;
+          }
           if (abortController.signal.aborted) {
             throw new AppError("请求已取消", { status: 499, code: "REQUEST_CANCELLED" });
           }
@@ -345,9 +381,10 @@ export function createApp({
             writeNdjson(res, {
               type: "progress",
               stage: "sending",
-              message: "语音已生成，正在发送到 OneBot…",
+              message: directAudio ? "正在发送试听音频到 OneBot…" : "语音已生成，正在发送到 OneBot…",
               synthMs,
               audioBytes: speech.audio.length,
+              reusedPreview: Boolean(directAudio),
             });
           }
 
@@ -367,10 +404,11 @@ export function createApp({
             totalMs: Date.now() - startedAt,
             audioBytes: speech.audio.length,
             textLength: text.length,
+            reusedPreview: Boolean(directAudio),
           };
 
           logger.info?.(
-            `[send] target=${config.onebot.targetType}:${config.onebot.targetId} provider=${config.tts.provider} chars=${text.length} bytes=${speech.audio.length} tts=${synthMs}ms send=${sendMs}ms message_id=${sent.messageId ?? "-"}`,
+            `[send] target=${config.onebot.targetType}:${config.onebot.targetId} provider=${config.tts.provider} chars=${text.length} bytes=${speech.audio.length} tts=${synthMs}ms send=${sendMs}ms reused_preview=${Boolean(directAudio)} message_id=${sent.messageId ?? "-"}`,
           );
 
           if (streaming) {
