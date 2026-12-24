@@ -209,19 +209,19 @@ test("更新检查服务：结果缓存、并发去重与强制刷新", async ()
   assert.equal(forced.latestVersion, "1.5.0");
 });
 
-test("代理候选：支持环境变量 HTTP 代理并跳过 SOCKS 代理", () => {
+test("代理候选：支持环境变量 HTTP / SOCKS4 / SOCKS5 代理", () => {
   const proxies = collectProxyCandidates({
     env: {
       HTTPS_PROXY: "http://user:pass@127.0.0.1:8888/",
       ALL_PROXY: "socks5://127.0.0.1:1080",
-      HTTP_PROXY: "127.0.0.1:9999",
+      HTTP_PROXY: "socks4a://user:pass@127.0.0.1:1081/",
     },
     platform: "linux",
   });
   assert.ok(proxies.includes("http://user:pass@127.0.0.1:8888"));
-  assert.ok(proxies.includes("http://127.0.0.1:9999"));
+  assert.ok(proxies.includes("socks5://127.0.0.1:1080"));
+  assert.ok(proxies.includes("socks4a://user:pass@127.0.0.1:1081"));
   assert.ok(proxies.includes("http://127.0.0.1:7890"));
-  assert.ok(!proxies.some((proxy) => proxy.startsWith("socks")));
 });
 
 test("更新检查服务：保存成功方式为常用方式，失效时从头尝试全部方式并更新保存", async () => {

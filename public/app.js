@@ -1402,7 +1402,10 @@ function validateTtsDraft(payload, { allowClearedSecret = true } = {}) {
       return `请填写 ${field.label}`;
     }
     if (field.type === "url" && text) {
-      const error = validateUrl(text, ["http:", "https:"], `${entry.shortName} ${shortLabel}`);
+      const protocols = field.key === "proxyUrl"
+        ? ["http:", "https:", "socks:", "socks4:", "socks4a:", "socks5:", "socks5h:"]
+        : ["http:", "https:"];
+      const error = validateUrl(text, protocols, `${entry.shortName} ${shortLabel}`);
       if (error) return error;
     }
     if (field.type === "range" || (field.type === "number" && text !== "")) {

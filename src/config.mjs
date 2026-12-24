@@ -57,6 +57,8 @@ function boundedString(value, label, maxLength = 500) {
   return trimmed;
 }
 
+const PROXY_PROTOCOLS = ["http:", "https:", "socks:", "socks4:", "socks4a:", "socks5:", "socks5h:"];
+
 function normalizeUrl(value, label, protocols, { allowCredentials = false } = {}) {
   const raw = boundedString(value, label, 500);
   if (!raw) return "";
@@ -159,7 +161,8 @@ function normalizeProviderConfig(entry, current, patch) {
     const label = `${prefix} ${cleanFieldLabel(field.label)}`;
 
     if (field.type === "url") {
-      base[field.key] = normalizeUrl(raw ?? "", label, ["http:", "https:"], { allowCredentials: field.key === "proxyUrl" });
+      const protocols = field.key === "proxyUrl" ? PROXY_PROTOCOLS : ["http:", "https:"];
+      base[field.key] = normalizeUrl(raw ?? "", label, protocols, { allowCredentials: field.key === "proxyUrl" });
     } else if (field.type === "select") {
       const options = field.options ?? [];
       const match = options.find((option) => String(option.value) === String(raw));

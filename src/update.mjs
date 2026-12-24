@@ -2,8 +2,10 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { ProxyAgent } from "undici";
+import { isSocksProxyUrl, socksFetch } from "./socks.mjs";
 
 export const UPDATE_REPO = "Southbay567/tts-voice-sender";
+const PROXY_PROTOCOLS = ["http:", "https:", "socks:", "socks4:", "socks4a:", "socks5:", "socks5h:"];
 const REPO_URL = `https://github.com/${UPDATE_REPO}`;
 const API_LATEST_URL = `https://api.github.com/repos/${UPDATE_REPO}/releases/latest`;
 const RELEASES_ATOM_URL = `${REPO_URL}/releases.atom`;
@@ -260,8 +262,8 @@ export function collectProxyCandidates({ env = process.env, platform = process.p
     } catch {
       return;
     }
-    // 仅支持 HTTP / HTTPS 代理，SOCKS 代理直接跳过。
-    if (!["http:", "https:"].includes(parsed.protocol)) return;
+    // 支持 HTTP / HTTPS 与 SOCKS4 / SOCKS5 代理。
+    if (!PROXY_PROTOCOLS.includes(String(parsed.protocol).toLowerCase())) return;
     const normalized = parsed.toString().replace(/\/+$/, "");
     if (!proxies.includes(normalized)) proxies.push(normalized);
   };
@@ -343,10 +345,11 @@ export function buildUpdateWaves({ env = process.env, platform = process.platfor
 
 async function attemptUpdateSource(source, { fetchImpl, waveSignal, timeoutMs }) {
   let agent = null;
+  const proxyUrl = String(source.proxyUrl ?? "").trim();
+  const isSocks = Boolean(proxyUrl) && isSocksProxyUrl(proxyUrl);
   try {
     const requestSignal = AbortSignal.any([waveSignal, AbortSignal.timeout(timeoutMs)]);
-    if (source.proxyUrl) agent = new ProxyAgent(source.proxyUrl);
-    const response = await fetchImpl(source.url, {
+    const requestInit = {
       method: "GET",
       headers: {
         "User-Agent": "tts-voice-sender-update-check",
@@ -354,8 +357,14 @@ async function attemptUpdateSource(source, { fetchImpl, waveSignal, timeoutMs })
       },
       redirect: "follow",
       signal: requestSignal,
-      ...(agent ? { dispatcher: agent } : {}),
-    });
+    };
+    let response;
+    if (isSocks) {
+      response = await socksFetch(proxyUrl, source.url, requestInit);
+    } else {
+      if (proxyUrl) agent = new ProxyAgent(proxyUrl);
+      response = await fetchImpl(source.url, { ...requestInit, ...(agent ? { dispatcher: agent } : {}) });
+    }
     const text = await response.text();
     if (!response.ok) return null;
     const parsed = parseSourceResponse(source, response, text);

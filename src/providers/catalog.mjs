@@ -6,7 +6,7 @@ const FORMAT_MP3 = { value: "mp3", label: "MP3" };
 const FORMAT_OPUS = { value: "opus", label: "OPUS" };
 
 const PROXY_HELP =
-  "支持 HTTP / HTTPS 代理，留空表示直连；不支持 SOCKS5。合成、测试连接以及音频下载都会走此代理。";
+  "支持 HTTP / HTTPS 以及 SOCKS4 / SOCKS5 代理，留空表示直连。可填写 http://127.0.0.1:7890、socks5://127.0.0.1:1080、socks5h://127.0.0.1:1080、socks4://127.0.0.1:1080、socks4a://127.0.0.1:1080（可带 user:pass@）；SOCKS4 由本机解析目标域名，SOCKS4a / SOCKS5 / SOCKS5h / SOCKS 由代理解析域名。合成、测试连接以及音频下载都会走此代理。";
 
 function proxyField() {
   return {
@@ -558,7 +558,7 @@ export const PROVIDER_CATALOG = [
         label: "代理地址（可选）",
         type: "url",
         placeholder: "http://127.0.0.1:7890",
-        help: "Edge TTS 需要访问微软在线服务；网络不通时可填写 HTTP / HTTPS 代理（不支持 SOCKS5）。",
+        help: "Edge TTS 需要访问微软在线服务；网络不通时可填写 HTTP / HTTPS 代理（Edge 使用 WebSocket，暂不支持 SOCKS 代理）。",
       },
       timeoutField(60),
     ],

@@ -1,5 +1,6 @@
 import { ProxyAgent } from "undici";
 import { AppError } from "../errors.mjs";
+import { isSocksProxyUrl, socksFetch } from "../socks.mjs";
 
 export function trimTrailingSlash(value) {
   return String(value ?? "").replace(/\/+$/, "");
@@ -88,8 +89,9 @@ export async function withHttp(
     throw new AppError("当前运行环境不支持 fetch", { status: 500, code: "FETCH_UNAVAILABLE" });
   }
   const proxy = String(proxyUrl ?? "").trim();
+  const isSocks = Boolean(proxy) && isSocksProxyUrl(proxy);
   let proxyAgent = null;
-  if (proxy) {
+  if (proxy && !isSocks) {
     if (typeof proxyAgentFactory !== "function") {
       throw new AppError(`当前运行环境不支持 ${label} 代理`, {
         status: 500,
@@ -112,8 +114,15 @@ export async function withHttp(
     if (!options.signal) options.signal = AbortSignal.timeout(Math.max(1000, Number(timeoutMs) || 60_000));
     if (proxyAgent) options.dispatcher = proxyAgent;
     try {
+      if (isSocks) {
+        return await socksFetch(proxy, url, {
+          ...options,
+          timeoutMs: Math.max(1000, Number(timeoutMs) || 60_000),
+        });
+      }
       return await fetchImpl(url, options);
     } catch (error) {
+      if (error instanceof AppError) throw error;
       if (isTimeoutError(error)) {
         throw new AppError(`${label} 请求超时，请检查网络或代理后重试`, {
           status: 504,

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { HttpsProxyAgent } from "https-proxy-agent";
 import { WebSocket } from "ws";
 import { AppError } from "../errors.mjs";
+import { isSocksProxyUrl } from "../socks.mjs";
 import { requireConfigValue, timeoutMsFrom } from "./common.mjs";
 
 const LABEL = "Edge TTS";
@@ -241,6 +242,12 @@ export async function synthesizeEdge({
   const proxyUrl = String(config.proxyUrl ?? "").trim();
   let agent;
   if (proxyUrl) {
+    if (isSocksProxyUrl(proxyUrl)) {
+      throw new AppError("Edge TTS 使用 WebSocket 连接，暂不支持 SOCKS 代理，请改用 HTTP / HTTPS 代理或留空直连", {
+        status: 400,
+        code: "TTS_PROXY_UNAVAILABLE",
+      });
+    }
     try {
       agent = agentFactory(proxyUrl);
     } catch (error) {

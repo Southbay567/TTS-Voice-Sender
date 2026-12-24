@@ -340,7 +340,7 @@ test("语音、OneBot、目标三个分区可以分别保存", () => {
   }
 });
 
-test("各服务的代理地址支持 HTTP/HTTPS 和认证信息", () => {
+test("各服务的代理地址支持 HTTP/HTTPS / SOCKS4 / SOCKS5 和认证信息", () => {
   const merged = mergeConfig(defaultConfig(), {
     tts: { providers: { fishaudio: { proxyUrl: "http://user:pass@127.0.0.1:7890/" } } },
   });
@@ -352,8 +352,24 @@ test("各服务的代理地址支持 HTTP/HTTPS 和认证信息", () => {
   });
   assert.equal(openai.tts.providers.openai.proxyUrl, "https://proxy.example.com:8443");
 
+  const socks5 = mergeConfig(defaultConfig(), {
+    tts: { providers: { fishaudio: { proxyUrl: "socks5://pxuser:pxpass@127.0.0.1:1080/" } } },
+  });
+  assert.equal(socks5.tts.providers.fishaudio.proxyUrl, "socks5://pxuser:pxpass@127.0.0.1:1080");
+  assert.equal(publicConfig(socks5).tts.providers.fishaudio.proxyUrl, "socks5://pxuser:pxpass@127.0.0.1:1080");
+
+  for (const proxyUrl of [
+    "socks4://127.0.0.1:1080",
+    "socks4a://127.0.0.1:1080",
+    "socks5h://127.0.0.1:1080",
+    "socks://127.0.0.1:1080",
+  ]) {
+    const merged2 = mergeConfig(defaultConfig(), { tts: { providers: { openai: { proxyUrl } } } });
+    assert.equal(merged2.tts.providers.openai.proxyUrl, proxyUrl);
+  }
+
   assert.throws(
-    () => mergeConfig(defaultConfig(), { tts: { providers: { fishaudio: { proxyUrl: "socks5://127.0.0.1:7890" } } } }),
+    () => mergeConfig(defaultConfig(), { tts: { providers: { fishaudio: { proxyUrl: "socks6://127.0.0.1:1080" } } } }),
     (error) => error instanceof AppError && error.code === "INVALID_CONFIG",
   );
 });

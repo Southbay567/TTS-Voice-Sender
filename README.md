@@ -10,6 +10,7 @@ OneBot 协议端由你自己运行，本项目不打包、不安装、不修改�
 
 - ✅ **已实测**：FishAudio TTS(API) 的语音合成、测试连接、前导静音、试听与发送；SnowLuma（OneBot v11）的 HTTP API 连接、读取群聊 / 私聊、发送 `record` 语音段。
 - ⚠️ **已适配但尚未用真实账号实测**：OpenAI、StepFun、DeepSeek、MiMo、Genie、Edge、GSV（GPT-SoVITS 本地）、GSVI、阿里云百炼、Azure、MiniMax、火山引擎、Gemini、ElevenLabs 共 14 家服务，以及通用的「自定义 TTS(API)」供应商。它们按各家官方文档与参考实现编写，并通过了模拟请求的自动化测试，但实际可用性可能随官方接口、模型、账号权限或网络环境变化而不同，使用前请先在设置页点击「测试连接」。
+- ✅ **已通过自动化测试**：SOCKS4 / SOCKS4a / SOCKS5 代理（本地模拟 SOCKS 代理服务器 + HTTP 目标，含用户名密码认证、域名解析、重定向、二进制响应、取消中止与 FishAudio 代理合成），尚未用真实 SOCKS 代理服务实测。
 - ⚠️ **其他 OneBot v11 协议端未实测**：除 SnowLuma 外的协议端（NapCat、Lagrange、LLOneBot 等）理论上兼容 OneBot v11 的 `record` 语音段，但本项目没有逐一验证。
 - 欢迎把自己实测通过的服务 / 协议端组合反馈到 Issue，帮助完善这份列表。
 
@@ -22,11 +23,11 @@ OneBot 协议端由你自己运行，本项目不打包、不安装、不修改�
 - **自定义供应商**：在提供商列表选择「自定义 TTS(API)」，填写完整请求地址、API Key（可选）与 JSON 请求体模板（支持 `{{text}}`、`{{model}}`、`{{voice}}`、`{{format}}`、`{{speed}}`、`{{apiKey}}` 占位符），即可接入列表中没有的第三方 HTTP 语音接口；支持直接返回音频，或从 JSON 响应的指定字段读取 Base64 / 音频 URL。
 - 每家服务的配置分别保存，切换提供商不会互相覆盖；设置页用卡片选择提供商，下方自动显示对应的配置表单。
 - 固定发送目标：一次设置群号（或 QQ 号），以后直接发送；主页目标横幅上可一键切换当前发送的是群聊还是私聊。群聊和私聊会分别记录最近保存 / 使用过的历史会话（每类最多 8 条）：主页目标横幅的「历史」按钮可查看群聊 / 私聊历史并一键切换，设置页的目标分区也能点击历史标签快速填入，不用每次重新搜索。历史会话保存在本机 `data/config.json` 中，关闭 cmd 窗口重启程序后仍会保留。每条历史记录右上角都有小 ❌ 可单独删除；主页「历史」下拉顶部有「一键删除」可清空全部历史，设置页「历史会话」右侧的「一键删除」会清空当前类型（群聊或私聊）的全部历史。删除当前发送目标的历史记录不会影响当前目标本身，重启或保存其他设置后也不会被自动加回。
-- 每个 API 类服务都支持可选 HTTP / HTTPS 代理、API Base URL 覆盖和请求超时设置；设置页可单独「测试连接」。
+- 每个 API 类服务都支持可选的 HTTP / HTTPS / SOCKS4 / SOCKS5 代理、API Base URL 覆盖和请求超时设置；设置页可单独「测试连接」。
 - 每次合成自动在语音开头加入固定的 **0.5 秒**前导延迟：WAV 直接写入精确静音；FishAudio 的 MP3 / OPUS 使用停顿标签。
 - OneBot v11 连接：支持 **HTTP API** 和 **正向 WebSocket**；可从 OneBot 读取群列表、私聊好友列表并关键词搜索。
 - 「仅试听」：只调用所选语音服务，在本机播放，不发送到 QQ。试听后再点「确认并发送语音」时，如果输入文字没有改变，会直接复用刚试听的音频发送，不再重复请求 TTS 合成；修改文字后才会重新合成。关闭试听播放器不影响复用；重新试听或保存设置会刷新 / 清除缓存（发送后试听缓存即用掉）。
-- **自动检查更新**：打开页面、切回标签页以及之后每 10 分钟会在后台请求 GitHub Releases 最新版本；如果比当前版本新，右上角显示蓝色「更新↑」，点击前往对应 Release 下载页；没有更新时隐藏。直连失败会自动依次尝试系统 / 环境 HTTP 代理、常见本机代理端口（7890 / 7897 / 10809 / 1087）、GitHub 加速地址与 jsDelivr 等镜像仓库；成功后会把该方式保存为常用方式（`data/update-method.json`，不含代理账号密码），下次优先使用，若常用方式失效再从头尝试全部方式并更新保存。
+- **自动检查更新**：打开页面、切回标签页以及之后每 10 分钟会在后台请求 GitHub Releases 最新版本；如果比当前版本新，右上角显示蓝色「更新↑」，点击前往对应 Release 下载页；没有更新时隐藏。直连失败会自动依次尝试系统 / 环境代理（HTTP / HTTPS 与 SOCKS4 / SOCKS5）、常见本机代理端口（7890 / 7897 / 10809 / 1087）、GitHub 加速地址与 jsDelivr 等镜像仓库；成功后会把该方式保存为常用方式（`data/update-method.json`，不含代理账号密码），下次优先使用，若常用方式失效再从头尝试全部方式并更新保存。
 - 密钥只保存在本机 `data/config.json`，网页服务默认只监听 `127.0.0.1`。
 
 ## 支持的语音服务
@@ -105,7 +106,7 @@ http://127.0.0.1:5000
    - 每个 API 服务都有「测试连接」：会用当前表单内容生成一小段测试语音（可能计入用量，不会自动保存或发送到 QQ）。
    - 点击本区「保存语音设置」即可启用该服务；之后再切换提供商，只需点选并保存。
    - 带 `API Key` 的服务：已保存时输入框留空即保持不变，也可以勾选「清除已保存的 API Key」。
-   - 「高级设置」中通常包含 API Base URL、代理地址（HTTP / HTTPS，支持 `http://用户名:密码@主机:端口`）和请求超时。
+   - 「高级设置」中通常包含 API Base URL、代理地址和请求超时。代理支持 HTTP / HTTPS 与 SOCKS4 / SOCKS5：`http://用户名:密码@主机:端口`、`socks5://主机:端口`（可带 `用户名:密码@`，支持无认证与用户名密码认证）、`socks5h://`、`socks://`、`socks4://`（由本机解析目标域名）、`socks4a://`（域名交给代理解析）。
 2. **OneBot v11**
    - 连接方式选 `HTTP API` 或 `正向 WebSocket`。
    - HTTP 默认地址：`http://127.0.0.1:3000`
@@ -134,7 +135,7 @@ http://127.0.0.1:5000
 - **DeepSeek TTS(API)**：在 <https://platform.deepseek.com/api_keys> 创建 API Key，音色为 `stella`（女声）或 `tide`（男声），可选是否过滤 Markdown；接口不支持语速调节。
 - **MiMo TTS(API)**：在小米 MiMo 开放平台创建 API Key。模型下拉列表包含 `mimo-v2.5-tts`（默认，需要音色，如 `mimo_default` / `default_zh` / `default_en`）、`mimo-v2.5-tts-voiceclone`（音色克隆，需在「音色样本文件」填写本机 wav / mp3 文件路径，Base64 后不超过 10 MB，工具会读取并转成 `data:audio/…;base64,…` 作为 `audio.voice`）、`mimo-v2.5-tts-voicedesign`（音色设计，不需要音色，需在「参考文本 / 音色描述」中填写音色设计描述，如「温柔的年轻女声」）；列表里同时列出了 `mimo-v2.5-asr`，它是语音识别模型，不能用于本工具的语音合成。风格提示与方言会写入开头的 `<style>…</style>`。
 - **Genie TTS**：需要本机 Python 环境已安装 `genie_tts` 包并准备好角色模型。在设置中填写 Python 命令（如 `python` 或虚拟环境里的 `python.exe`）、角色名称、语言、可选的 ONNX 模型目录 / 参考音频 / 参考文本。合成时由本工具启动 Python 子进程生成 WAV。
-- **Edge TTS**：免费、无需 API Key，默认音色 `zh-CN-XiaoxiaoNeural`，原生输出 MP3（所以该服务的格式固定为 MP3）。需要能访问 `speech.platform.bing.com`；网络不通时可在该服务里填写 HTTP / HTTPS 代理。
+- **Edge TTS**：免费、无需 API Key，默认音色 `zh-CN-XiaoxiaoNeural`，原生输出 MP3（所以该服务的格式固定为 MP3）。需要能访问 `speech.platform.bing.com`；网络不通时可在该服务里填写 HTTP / HTTPS 代理（Edge 使用 WebSocket，暂不支持 SOCKS 代理）。
 - **GSV TTS(Local)**：先启动 GPT-SoVITS 的 `api_v2.py`（默认端口 9880），填写 API 地址、参考音频路径、参考音频文本与语言；可选填写 GPT / SoVITS 权重路径，工具会在合成前调用 `/set_gpt_weights`、`/set_sovits_weights` 切换模型。
 - **GSVI TTS(API)**：先启动 GPT-SoVITS Inference（GSVI）服务（默认 `http://127.0.0.1:8000`），填写角色 / 模型名称（`model_name`）、版本、语言与情绪；如果服务开启了 Bearer 鉴权再填写 API Key。工具会调用 `/infer_single` 并下载返回的 `audio_url`。
 - **阿里云百炼 TTS(API)**：在 <https://bailian.console.aliyun.com/> 创建 API Key。默认使用非实时 HTTP 接口 `POST /api/v1/services/audio/tts/SpeechSynthesizer`，默认模型 `cosyvoice-v3-flash`、音色 `longanyang`；可选 CosyVoice（`cosyvoice-v3.5-flash` / `cosyvoice-v3.5-plus` / `cosyvoice-v3-flash` / `cosyvoice-v3-plus` / `cosyvoice-v2`）、Qwen-Audio-TTS（`qwen-audio-3.1-tts-flash` / `qwen-audio-3.1-tts-plus` / `qwen-audio-3.0-tts-flash` / `qwen-audio-3.0-tts-plus`）与 `qwen3-tts-flash`。若控制台要求业务空间域名，可在「高级设置」填写业务空间 ID，工具会改用 `https://{业务空间ID}.cn-beijing.maas.aliyuncs.com`。
@@ -179,7 +180,7 @@ http://127.0.0.1:5000
 - `402`：账户余额或额度不足（FishAudio、OpenAI 等可能出现）。
 - `429`：请求过于频繁或并发超限，稍后再试。
 - `400 / 422`：模型名、音色 ID、参数或 Base URL 不正确，可对照对应服务的控制台与文档检查。
-- 提示超时或无法连接：检查网络；OpenAI、Gemini、ElevenLabs、Azure 等服务在国内通常需要配置 HTTP / HTTPS 代理，代理填写在对应服务自己的设置里。
+- 提示超时或无法连接：检查网络；OpenAI、Gemini、ElevenLabs、Azure 等服务在国内通常需要配置代理（HTTP / HTTPS 或 SOCKS4 / SOCKS5），代理填写在对应服务自己的设置里。
 - Edge TTS 失败：确认能访问 `speech.platform.bing.com`，必要时填写代理；Edge TTS 原生只输出 MP3。
 - 火山引擎提示不支持音色：V1 接口不支持豆包语音合成模型 2.0 的音色，请换用 V1 支持的 `voice_type`。
 - GSV / GSVI 失败：确认本地服务已启动、端口一致，参考音频路径是运行 GPT-SoVITS 的机器上的有效路径。
@@ -221,7 +222,7 @@ npm start
 | `TTS_SENDER_CONFIG` | `data/config.json` | 自定义配置文件路径 |
 | `FISH_SENDER_CONFIG` | 空 | 旧版环境变量名，仍作为 `TTS_SENDER_CONFIG` 的后备兼容 |
 | `ALLOW_REMOTE` | 空 | 如确需监听非本机地址，同时设置 `ALLOW_REMOTE=1`（不推荐，界面没有登录鉴权） |
-| `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` | 空 | 可选：自动更新检查优先使用的 HTTP / HTTPS 代理（SOCKS 不支持）；也会自动读取系统代理并探测常见本机代理端口 |
+| `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` | 空 | 可选：自动更新检查优先使用的代理，支持 HTTP / HTTPS 与 SOCKS4 / SOCKS4a / SOCKS5 / SOCKS5h / SOCKS；也会自动读取系统代理并探测常见本机 HTTP 代理端口 |
 
 ## 数据与安全
 
@@ -274,7 +275,7 @@ node scripts/build-release.mjs --node-exe "C:\path\to\node.exe"
 - 配置保存、旧版 Fish 配置迁移、密钥不回显、清除密钥、各服务配置互不覆盖、URL 与参数校验
 - 16 家语音服务目录与适配器一一对应（含自定义 TTS 模板渲染、JSON 响应解析）
 - 每家服务的请求地址、请求头 / 请求体、响应解析与错误映射（含 Edge WebSocket 协议、Genie Python 子进程）
-- 代理请求、前导静音、PCM 封装 WAV、流式 WAV 占位长度处理
+- 代理请求（HTTP / HTTPS 与 SOCKS4 / SOCKS4a / SOCKS5 / SOCKS 握手、认证、重定向、取消）、前导静音、PCM 封装 WAV、流式 WAV 占位长度处理
 - OneBot HTTP 调用、Bearer Token 回退、WebSocket 调用
 - `record` 语音段与 `base64://` 音频数据（默认 WAV）编码
 - 从保存配置到测试连接、试听、发送、切换服务商的端到端链路（含试听音频复用直接发送）
@@ -316,6 +317,7 @@ tts-voice-sender/
 │  ├─ wav.mjs            WAV 前导静音与 PCM 封装
 │  ├─ onebot.mjs         OneBot HTTP / WebSocket 客户端
 │  ├─ update.mjs         自动更新检测（GitHub API / 代理 / 镜像 / 加速回退 + 常用方式）
+│  ├─ socks.mjs          SOCKS4 / SOCKS5 代理 HTTP 传输与 socksFetch
 │  └─ errors.mjs         统一错误结构
 ├─ test/                 Node 内置测试
 ├─ scripts/
@@ -341,7 +343,7 @@ tts-voice-sender/
 - 快速发送快捷键保存在浏览器 `localStorage` 中（按地址 + 端口区分），更换端口、浏览器或清空站点数据后会恢复默认 `Ctrl + Enter`。
 - 单次文本最多 100 个字符；默认提供商为 FishAudio，默认输出 WAV。
 - 仅支持 OneBot v11 的 HTTP 与正向 WebSocket，不支持反向 WebSocket 服务端模式。
-- 代理仅支持 HTTP / HTTPS，不支持 SOCKS4 / SOCKS5；使用 Clash 等工具时请填写 HTTP 代理端口。
+- 代理支持 HTTP / HTTPS 与 SOCKS4 / SOCKS4a / SOCKS5 / SOCKS5h / SOCKS（适用于所有 HTTP 类 TTS 服务、自定义 TTS 与自动更新检查）；Edge TTS 使用 WebSocket，仅支持 HTTP / HTTPS 代理。`socks4://` 由本机解析目标域名，`socks4a://` 与 SOCKS5 系列由代理解析域名。
 - 自动更新目前只负责检测新版本并在右上角提示（点击打开 Release 下载页），不会静默替换正在运行的程序文件；所有获取方式都失败时不显示提示，失败缓存 1 分钟后再次检查会自动重试。
 - WAV 的前导静音是精确音频静音；FishAudio 的 MP3 / OPUS 依赖停顿标签；Edge TTS 固定输出 MP3，不写入静音；其他服务的 MP3 / OPUS 输出直接返回。
 - 火山引擎使用 V1 HTTP 非流式接口，不支持豆包语音合成模型 2.0 音色。
