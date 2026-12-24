@@ -32,9 +32,9 @@ OneBot 协议端由你自己运行，本项目不打包、不安装、不修改�
 
 | 提供商 | 类型 | 默认模型 / 音色 | 输出格式 | 备注 |
 | --- | --- | --- | --- | --- |
-| FishAudio TTS(API) | API | `s3-pro-free` + 音色 Reference ID | WAV / MP3 / OPUS | 默认提供商；可在音色库复制 32 位 Reference ID |
+| FishAudio TTS(API) | API | `s3-pro-free` + 音色 Reference ID | WAV / MP3 / OPUS | 默认提供商；可选 `s3-pro`、`drama-3`、`s2.1-pro`、`s2-pro`、`s1` 等；可在音色库复制 32 位 Reference ID |
 | OpenAI TTS(API) | API | `tts-1` + `alloy` | WAV / MP3 / OPUS | 支持兼容 `/audio/speech` 的中转地址 |
-| StepFun TTS(API) | API | `stepaudio-3-tts` + `wenrounvsheng` | WAV | OpenAI 兼容接口 |
+| StepFun TTS(API) | API | `stepaudio-3-tts` + `wenrounvsheng` | WAV | OpenAI 兼容接口；可选 `stepaudio-2.5-tts`、`step-tts-2`、`step-tts-mini`、`step-tts-vivid` |
 | DeepSeek TTS(API) | API | `stella`（女声）/ `tide`（男声） | WAV | 官方 `/v1/tools/tts`，不支持调节语速 |
 | MiMo TTS(API) | API | `mimo-v2.5-tts` + `mimo_default`；可选 VoiceClone / VoiceDesign | WAV / MP3 | 支持风格提示、方言与参考文本；模型列表含全部 4 个 V2.5 语音模型（ASR 为语音识别，不用于合成） |
 | Genie TTS | 本地 | 角色 `mika` | WAV | 调用本机 Python 中安装的 `genie_tts`，需自行部署模型 |
@@ -45,7 +45,7 @@ OneBot 协议端由你自己运行，本项目不打包、不安装、不修改�
 | Azure TTS | API | `zh-CN-YunxiaNeural`（风格 `cheerful`） | WAV / MP3 / OPUS | 填写订阅密钥与区域即可，走 SSML |
 | MiniMax TTS(API) | API | `speech-02-turbo` + `female-shaonv` | WAV / MP3 | 需要 API Key 与 GroupId |
 | 火山引擎 TTS(API) | API | 需填写 `voice_type` | WAV / MP3 | V1 HTTP 非流式接口，需要 AppID / Access Token / Cluster |
-| Gemini TTS | API | `gemini-3.8-flash-tts` + `Leda` | WAV | 返回 PCM 自动封装 WAV；国内网络通常需要代理 |
+| Gemini TTS | API | `gemini-3.8-flash-tts` + `Leda` | WAV | 可选 3.8 Flash-Lite / 3.1、2.5 预览模型；3.8 返回 WAV，旧版 PCM 自动封装；国内网络通常需要代理 |
 | ElevenLabs TTS(API) | API | `eleven_multilingual_v2` + `JBFqnCBsd6RMkjVDRZzb` | WAV / MP3 / OPUS | WAV 通过 PCM 24kHz 自动封装 |
 | 自定义 TTS(API) | API | 自行填写请求地址与 JSON 请求体模板 | WAV / MP3 / OPUS | 接入列表未覆盖的第三方 HTTP 接口；支持自定义鉴权请求头、附加请求头与 JSON 响应音频字段（Base64 / URL） |
 
@@ -127,21 +127,21 @@ http://127.0.0.1:5000
 
 ## 各语音服务配置要点
 
-- **FishAudio TTS(API)**：在 <https://fish.audio/app/api-keys> 创建 API Key；在 <https://fish.audio/discovery> 选音色并复制页面地址中的 32 位 Reference ID。默认模型 `s3-pro-free`，可选 `drama`、`s2.1-pro`、`s2.1-pro-free` 等。
+- **FishAudio TTS(API)**：在 <https://fish.audio/app/api-keys> 创建 API Key；在 <https://fish.audio/discovery> 选音色并复制页面地址中的 32 位 Reference ID。默认模型 `s3-pro-free`，可选 `s3-pro`、`drama-3`（表现力模型，官方没有单独的 `drama` 模型）、`s2.1-pro`、`s2-pro`；`s2.1-pro-free` 为旧版免费模型、`s1` 将于 2026-12-31 退役，目前仍可调用。
 - **OpenAI TTS(API)**：在 <https://platform.openai.com/api-keys> 创建 API Key。Base URL 需包含版本路径（默认 `https://api.openai.com/v1`），兼容 `/audio/speech` 的中转服务也可以直接使用。
-- **StepFun TTS(API)**：在阶跃星辰开放平台创建 API Key，默认模型 `stepaudio-3-tts`、音色 `wenrounvsheng`，接口返回 WAV。
+- **StepFun TTS(API)**：在阶跃星辰开放平台创建 API Key，默认模型 `stepaudio-3-tts`、音色 `wenrounvsheng`，接口返回 WAV。模型还可选 `stepaudio-2.5-tts`、`step-tts-2`、`step-tts-mini`；`step-tts-vivid` 官方不再推荐但历史请求仍兼容。
 - **DeepSeek TTS(API)**：在 <https://platform.deepseek.com/api_keys> 创建 API Key，音色为 `stella`（女声）或 `tide`（男声），可选是否过滤 Markdown；接口不支持语速调节。
 - **MiMo TTS(API)**：在小米 MiMo 开放平台创建 API Key。模型下拉列表包含 `mimo-v2.5-tts`（默认，需要音色，如 `mimo_default` / `default_zh` / `default_en`）、`mimo-v2.5-tts-voiceclone`（音色克隆，需在「音色样本文件」填写本机 wav / mp3 文件路径，Base64 后不超过 10 MB，工具会读取并转成 `data:audio/…;base64,…` 作为 `audio.voice`）、`mimo-v2.5-tts-voicedesign`（音色设计，不需要音色，需在「参考文本 / 音色描述」中填写音色设计描述，如「温柔的年轻女声」）；列表里同时列出了 `mimo-v2.5-asr`，它是语音识别模型，不能用于本工具的语音合成。风格提示与方言会写入开头的 `<style>…</style>`。
 - **Genie TTS**：需要本机 Python 环境已安装 `genie_tts` 包并准备好角色模型。在设置中填写 Python 命令（如 `python` 或虚拟环境里的 `python.exe`）、角色名称、语言、可选的 ONNX 模型目录 / 参考音频 / 参考文本。合成时由本工具启动 Python 子进程生成 WAV。
 - **Edge TTS**：免费、无需 API Key，默认音色 `zh-CN-XiaoxiaoNeural`，原生输出 MP3（所以该服务的格式固定为 MP3）。需要能访问 `speech.platform.bing.com`；网络不通时可在该服务里填写 HTTP / HTTPS 代理。
 - **GSV TTS(Local)**：先启动 GPT-SoVITS 的 `api_v2.py`（默认端口 9880），填写 API 地址、参考音频路径、参考音频文本与语言；可选填写 GPT / SoVITS 权重路径，工具会在合成前调用 `/set_gpt_weights`、`/set_sovits_weights` 切换模型。
 - **GSVI TTS(API)**：先启动 GPT-SoVITS Inference（GSVI）服务（默认 `http://127.0.0.1:8000`），填写角色 / 模型名称（`model_name`）、版本、语言与情绪；如果服务开启了 Bearer 鉴权再填写 API Key。工具会调用 `/infer_single` 并下载返回的 `audio_url`。
-- **阿里云百炼 TTS(API)**：在 <https://bailian.console.aliyun.com/> 创建 API Key。默认使用非实时 HTTP 接口 `POST /api/v1/services/audio/tts/SpeechSynthesizer`，默认模型 `cosyvoice-v3-flash`、音色 `longanyang`；也可填写 `qwen-audio-3.1-tts-flash`、`qwen3-tts-flash` 等模型。若控制台要求业务空间域名，可在「高级设置」填写业务空间 ID，工具会改用 `https://{业务空间ID}.cn-beijing.maas.aliyuncs.com`。
+- **阿里云百炼 TTS(API)**：在 <https://bailian.console.aliyun.com/> 创建 API Key。默认使用非实时 HTTP 接口 `POST /api/v1/services/audio/tts/SpeechSynthesizer`，默认模型 `cosyvoice-v3-flash`、音色 `longanyang`；可选 CosyVoice（`cosyvoice-v3.5-flash` / `cosyvoice-v3.5-plus` / `cosyvoice-v3-flash` / `cosyvoice-v3-plus` / `cosyvoice-v2`）、Qwen-Audio-TTS（`qwen-audio-3.1-tts-flash` / `qwen-audio-3.1-tts-plus` / `qwen-audio-3.0-tts-flash` / `qwen-audio-3.0-tts-plus`）与 `qwen3-tts-flash`。若控制台要求业务空间域名，可在「高级设置」填写业务空间 ID，工具会改用 `https://{业务空间ID}.cn-beijing.maas.aliyuncs.com`。
 - **Azure TTS**：在 Azure 门户创建 Speech 资源，填写「密钥」与「区域」（如 `eastus`、`eastasia`）。默认音色 `zh-CN-YunxiaNeural`、风格 `cheerful`、角色 `Boy`；部分音色不支持风格或角色，留空即可。
-- **MiniMax TTS(API)**：填写 API Key、GroupId（控制台「账户管理 → 基本信息」）、模型（默认 `speech-02-turbo`）和音色 ID（默认 `female-shaonv`）。国际站可把 API 地址改为 `https://api.minimaxi.com/v1/t2a_v2`。
+- **MiniMax TTS(API)**：填写 API Key、GroupId（控制台「账户管理 → 基本信息」）、模型（默认 `speech-02-turbo`；可选 `speech-2.8-hd` / `speech-2.8-turbo`、`speech-2.6-hd` / `speech-2.6-turbo`、`speech-02-hd`、`speech-01-hd` / `speech-01-turbo`）和音色 ID（默认 `female-shaonv`）。国际站可把 API 地址改为 `https://api.minimaxi.com/v1/t2a_v2`。
 - **火山引擎 TTS(API)**：在火山引擎豆包语音控制台创建应用，填写 AppID、Access Token、Cluster（默认 `volcano_tts`）和音色类型 `voice_type`。当前适配的是 V1 HTTP 非流式接口（`https://openspeech.bytedance.com/api/v1/tts`），不支持「豆包语音合成模型 2.0」的音色。
-- **Gemini TTS**：在 <https://aistudio.google.com/apikey> 创建 API Key，默认模型 `gemini-3.8-flash-tts`、音色 `Leda`，可填写风格提示词。Gemini 返回 PCM，工具会自动封装为标准 WAV。国内网络通常需要填写代理。
-- **ElevenLabs TTS(API)**：在 <https://elevenlabs.io/app/settings/api-keys> 创建 API Key，填写 Voice ID（默认 `JBFqnCBsd6RMkjVDRZzb`，即 George），默认模型 `eleven_multilingual_v2`。WAV 通过 PCM 24kHz 自动封装；也可选 MP3 / OPUS。
+- **Gemini TTS**：在 <https://aistudio.google.com/apikey> 创建 API Key，默认模型 `gemini-3.8-flash-tts`、音色 `Leda`，可填写风格提示词。模型还可选 `gemini-3.8-flash-lite-tts`；`gemini-3.1-flash-tts-preview`、`gemini-2.5-pro-preview-tts`、`gemini-2.5-flash-preview-tts` 为旧版预览模型（官方计划 2027-01-30 关停，目前仍可调用）。Gemini 3.8 返回完整 WAV，工具会直接使用并添加前导静音；旧版预览模型返回 PCM 时会自动封装为标准 WAV。国内网络通常需要填写代理。
+- **ElevenLabs TTS(API)**：在 <https://elevenlabs.io/app/settings/api-keys> 创建 API Key，填写 Voice ID（默认 `JBFqnCBsd6RMkjVDRZzb`，即 George），默认模型 `eleven_multilingual_v2`。模型还可选 `eleven_v4`、`eleven_v4_turbo`、`eleven_v3`、`eleven_v3_conversational`、`eleven_flash_v2_5`、`eleven_turbo_v2_5`、`eleven_flash_v2`、`eleven_turbo_v2`（Turbo 系列官方建议改用 Flash 系列，目前仍可用）。WAV 通过 PCM 24kHz 自动封装；也可选 MP3 / OPUS。
 - **自定义 TTS(API)**：用于接入列表中没有覆盖的第三方 HTTP 语音接口（请求方式固定为 `POST`）。填写完整的请求地址；按第三方接口文档修改 JSON 请求体模板，模板中可使用占位符：`{{text}}`（合成文字）、`{{model}}`、`{{voice}}`、`{{format}}`（wav / mp3 / opus）、`{{speed}}`（数字，可不加引号）、`{{apiKey}}`。字符串占位符需要保留双引号，例如 `{"text": "{{text}}", "voice": "{{voice}}"}`。默认以 `Authorization: Bearer <API Key>` 鉴权，可在「高级设置」中改为其他请求头名称 / 前缀（例如请求头填 `X-API-Key`、前缀留空），或填写附加请求头 JSON。接口直接返回音频二进制时，「响应音频字段」留空即可；如果接口返回 JSON，则填写音频所在字段路径（如 `data.audio`、`data.url`、`data[0].url`），支持 Base64（可带 `data:audio/wav;base64,` 前缀）或音频 URL。默认模板对应 OpenAI 兼容的 `/audio/speech` 请求体。
 
 ## OneBot 需要怎样配置

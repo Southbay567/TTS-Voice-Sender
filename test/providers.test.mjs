@@ -46,6 +46,55 @@ test("服务目录与适配器一一对应，共 16 家", () => {
   }
 });
 
+test("供应商模型列表与官方当前文档同步", () => {
+  const modelsOf = (id) => getProvider(id).fields.find((field) => field.key === "model").list;
+  assert.deepEqual(modelsOf("fishaudio"), ["s3-pro-free", "s3-pro", "drama-3", "s2.1-pro", "s2.1-pro-free", "s2-pro", "s1"]);
+  assert.ok(!modelsOf("fishaudio").includes("drama"));
+  assert.deepEqual(modelsOf("openai"), ["gpt-4o-mini-tts", "tts-1", "tts-1-hd"]);
+  assert.deepEqual(modelsOf("stepfun"), ["stepaudio-3-tts", "stepaudio-2.5-tts", "step-tts-2", "step-tts-mini", "step-tts-vivid"]);
+  assert.deepEqual(modelsOf("bailian"), [
+    "cosyvoice-v3-flash",
+    "cosyvoice-v3-plus",
+    "cosyvoice-v3.5-flash",
+    "cosyvoice-v3.5-plus",
+    "cosyvoice-v2",
+    "qwen-audio-3.1-tts-flash",
+    "qwen-audio-3.1-tts-plus",
+    "qwen-audio-3.0-tts-flash",
+    "qwen-audio-3.0-tts-plus",
+    "qwen3-tts-flash",
+  ]);
+  assert.deepEqual(modelsOf("minimax"), [
+    "speech-2.8-hd",
+    "speech-2.8-turbo",
+    "speech-2.6-hd",
+    "speech-2.6-turbo",
+    "speech-02-hd",
+    "speech-02-turbo",
+    "speech-01-hd",
+    "speech-01-turbo",
+  ]);
+  assert.deepEqual(modelsOf("gemini"), [
+    "gemini-3.8-flash-tts",
+    "gemini-3.8-flash-lite-tts",
+    "gemini-3.1-flash-tts-preview",
+    "gemini-2.5-pro-preview-tts",
+    "gemini-2.5-flash-preview-tts",
+  ]);
+  assert.deepEqual(modelsOf("elevenlabs"), [
+    "eleven_multilingual_v2",
+    "eleven_v4",
+    "eleven_v4_turbo",
+    "eleven_v3",
+    "eleven_v3_conversational",
+    "eleven_flash_v2_5",
+    "eleven_turbo_v2_5",
+    "eleven_flash_v2",
+    "eleven_turbo_v2",
+  ]);
+  assert.deepEqual(modelsOf("mimo"), ["mimo-v2.5-tts", "mimo-v2.5-tts-voiceclone", "mimo-v2.5-tts-voicedesign", "mimo-v2.5-asr"]);
+});
+
 test("OpenAI TTS：请求 /audio/speech 并为 WAV 添加前导静音", async () => {
   let captured;
   const sourceWav = makeWav(Buffer.from([1, 2, 3, 4]));
@@ -627,6 +676,30 @@ test("Gemini TTS：generateContent 音频输出封装为 WAV 并添加前导静�
   const wav = getWavData(result.audio);
   assert.equal(wav.size, pcm.length + 24000);
   assert.deepEqual([...wav.data.subarray(-pcm.length)], [...pcm]);
+
+  // Gemini 3.8 的 unary 请求返回带 RIFF 头的完整 WAV，不应再被当成 PCM 二次封装。
+  const wavSource = makeWav(Buffer.from([1, 0, 2, 0, 3, 0, 4, 0]));
+  const wavResult = await synthesizeSpeech({
+    ttsConfig: makeTts("gemini", { apiKey: "gem-key", model: "gemini-3.8-flash-lite-tts", voiceName: "Kore" }),
+    text: "你好",
+    fetchImpl: async () =>
+      jsonResponse({
+        candidates: [
+          {
+            content: {
+              parts: [{ inlineData: { mimeType: "audio/wav", data: wavSource.toString("base64") } }],
+            },
+          },
+        ],
+      }),
+    random: () => 0,
+  });
+  assert.equal(wavResult.format, "wav");
+  assert.equal(wavResult.mimeType, "audio/wav");
+  assert.equal(wavResult.leadingSilenceApplied, true);
+  const wavOut = getWavData(wavResult.audio);
+  assert.equal(wavOut.size, 8 + 8000);
+  assert.deepEqual([...wavOut.data.subarray(-8)], [1, 0, 2, 0, 3, 0, 4, 0]);
 });
 
 test("ElevenLabs TTS：WAV 通过 PCM 24kHz 封装，MP3 直接返回", async () => {

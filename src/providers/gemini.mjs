@@ -3,6 +3,7 @@ import { pcmToWav } from "../wav.mjs";
 import {
   decodeBase64,
   ensureOk,
+  isRiffWave,
   readJson,
   requireConfigValue,
   timeoutMsFrom,
@@ -96,9 +97,11 @@ export async function synthesizeGemini({ config, text, fetchImpl, timeoutMs, pro
       await ensureOk(response, LABEL);
       const data = await readJson(response, LABEL);
       const { base64, mimeType } = extractGeminiAudio(data);
-      const pcm = decodeBase64(base64, LABEL);
-      const sampleRate = pcmSampleRateFromMime(mimeType);
-      const audio = pcmToWav(pcm, { sampleRate, channels: 1, bitsPerSample: 16 });
+      const raw = decodeBase64(base64, LABEL);
+      // Gemini 3.8 的 unary 请求默认返回带 RIFF 头的完整 WAV；旧版预览模型返回无头 PCM，需要封装成 WAV。
+      const audio = isRiffWave(raw)
+        ? raw
+        : pcmToWav(raw, { sampleRate: pcmSampleRateFromMime(mimeType), channels: 1, bitsPerSample: 16 });
       return { audio, mimeType: "audio/wav", format: "wav" };
     },
   );
