@@ -2421,8 +2421,20 @@ function bindEvents() {
   els.settingsClose.addEventListener("click", handleCancelAndClose);
   els.saveCloseSettings.addEventListener("click", handleSaveAndClose);
   els.cancelCloseSettings.addEventListener("click", handleCancelAndClose);
-  els.settingsModal.addEventListener("click", (event) => {
-    if (event.target === els.settingsModal) handleCancelAndClose();
+  // 只有左键「在遮罩层按下 + 在遮罩层松开」才算点击遮罩关闭。
+  // 选中文字时拖到弹窗外（或从遮罩层按下拖进弹窗）再松开，浏览器 click 的 target 是公共祖先（遮罩层），
+  // 不能据此关闭设置窗口，否则全选/拖选文字时会误退出。
+  let modalPointerDownOnBackdrop = false;
+  els.settingsModal.addEventListener("pointerdown", (event) => {
+    modalPointerDownOnBackdrop = event.button === 0 && event.target === els.settingsModal;
+  });
+  els.settingsModal.addEventListener("pointerup", (event) => {
+    const shouldClose = modalPointerDownOnBackdrop && event.button === 0 && event.target === els.settingsModal;
+    modalPointerDownOnBackdrop = false;
+    if (shouldClose) handleCancelAndClose();
+  });
+  els.settingsModal.addEventListener("pointercancel", () => {
+    modalPointerDownOnBackdrop = false;
   });
   document.addEventListener("click", (event) => {
     if (els.targetHistoryMenu.hidden) return;
