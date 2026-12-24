@@ -1176,12 +1176,15 @@ test("外部取消信号会中止进行中的语音合成请求", async () => {
 });
 
 test("取消信号会关闭进行中的 Edge TTS WebSocket 连接", async () => {
+  let resolveSocket;
+  const socketCreated = new Promise((resolve) => {
+    resolveSocket = resolve;
+  });
   class FakeWebSocket extends EventEmitter {
-    static last;
     constructor() {
       super();
-      FakeWebSocket.last = this;
       this.closed = false;
+      resolveSocket(this);
     }
     send() {}
     close() {
@@ -1196,11 +1199,18 @@ test("取消信号会关闭进行中的 Edge TTS WebSocket 连接", async () => 
     signal: controller.signal,
     WebSocketImpl: FakeWebSocket,
   });
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.ok(FakeWebSocket.last);
+  // 等 FakeWebSocket 真正创建后再取消，避免在较慢的 Node 22 上因 setTimeout(0) 竞态而偶发失败。
+  let timeoutId;
+  const socket = await Promise.race([
+    socketCreated,
+    new Promise((_, reject) => {
+      timeoutId = setTimeout(() => reject(new Error("FakeWebSocket 未被创建")), 3000);
+    }),
+  ]);
+  clearTimeout(timeoutId);
   controller.abort();
   await assert.rejects(pending, (error) => error instanceof AppError && error.code === "TTS_ABORTED");
-  assert.equal(FakeWebSocket.last.closed, true);
+  assert.equal(socket.closed, true);
 });
 
 test("取消信号会结束进行中的 Genie TTS Python 子进程", async () => {
