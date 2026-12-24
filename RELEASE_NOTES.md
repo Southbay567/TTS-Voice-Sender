@@ -1,4 +1,4 @@
-# TTS Voice Sender v1.4.0
+# TTS Voice Sender v1.4.1
 
 输入文字 → 任选一家 TTS 服务合成语音 → 通过 OneBot v11 发送到指定群聊 / 私聊。
 
@@ -8,8 +8,8 @@
 
 | 压缩包 | 需要安装 Node.js？ | 适用平台 | 使用方式 |
 | --- | --- | --- | --- |
-| `tts-voice-sender-v1.4.0-win-x64-with-node.zip` | **不需要**（已内置 Node.js 22 LTS） | 64 位 Windows 10 / 11 | 解压后双击 `start.cmd` 即可使用 |
-| `tts-voice-sender-v1.4.0-no-node.zip` | **需要** Node.js 22 或更高版本 | Windows / macOS / Linux | 先安装 Node.js 22+；Windows 双击 `start.cmd`，macOS / Linux 运行 `./start.sh` 或 `npm start` |
+| `tts-voice-sender-v1.4.1-win-x64-with-node.zip` | **不需要**（已内置 Node.js 22 LTS） | 64 位 Windows 10 / 11 | 解压后双击 `start.cmd` 即可使用 |
+| `tts-voice-sender-v1.4.1-no-node.zip` | **需要** Node.js 22 或更高版本 | Windows / macOS / Linux | 先安装 Node.js 22+；Windows 双击 `start.cmd`，macOS / Linux 运行 `./start.sh` 或 `npm start` |
 
 - 两个包都已经包含运行所需的 `node_modules` 依赖，**不需要再执行 `npm install`**。
 - 不想安装 Node.js 的 Windows 用户，请直接下载 `win-x64-with-node` 版。
@@ -26,7 +26,7 @@
 - ✅ **已通过自动化测试**：SOCKS4 / SOCKS4a / SOCKS5 代理（本地模拟 SOCKS 代理服务器 + HTTP 目标，含用户名密码认证、域名代理解析、重定向、二进制响应、取消中止，以及 FishAudio 经 SOCKS5 代理合成），尚未用真实 SOCKS 代理服务实测。
 - 欢迎把实测通过的服务 / 协议端组合反馈到 Issue，帮助完善这份列表。
 
-## 本次内容（v1.4.0）
+## 本次内容（v1.4.1）
 
 - **代理支持 SOCKS4 / SOCKS5**：所有 HTTP 类 TTS 服务（含自定义 TTS）与自动更新检查现在除了 HTTP / HTTPS 代理，还支持 `socks4://`、`socks4a://`、`socks5://`、`socks5h://`、`socks://` 代理（可带 `用户名:密码@`）。`socks4://` 由本机解析目标域名，`socks4a://` 与 SOCKS5 系列由代理解析域名；SOCKS5 支持无认证与用户名密码认证。自动更新候选也会读取环境变量中的 SOCKS 代理。Edge TTS 使用 WebSocket，仍只支持 HTTP / HTTPS 代理。
 - 支持 **16 家语音合成服务**：FishAudio、OpenAI、StepFun、DeepSeek、MiMo、Genie、Edge、GSV、GSVI、阿里云百炼、Azure、MiniMax、火山引擎、Gemini、ElevenLabs，以及用于接入未覆盖第三方接口的 **自定义 TTS(API)**。
