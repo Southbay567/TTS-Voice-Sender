@@ -1,4 +1,4 @@
-# TTS Voice Sender v1.2.4
+# TTS Voice Sender v1.2.5
 
 输入文字 → 任选一家 TTS 服务合成语音 → 通过 OneBot v11 发送到指定群聊 / 私聊。
 
@@ -8,8 +8,8 @@
 
 | 压缩包 | 需要安装 Node.js？ | 适用平台 | 使用方式 |
 | --- | --- | --- | --- |
-| `tts-voice-sender-v1.2.4-win-x64-with-node.zip` | **不需要**（已内置 Node.js 22 LTS） | 64 位 Windows 10 / 11 | 解压后双击 `start.cmd` 即可使用 |
-| `tts-voice-sender-v1.2.4-no-node.zip` | **需要** Node.js 22 或更高版本 | Windows / macOS / Linux | 先安装 Node.js 22+；Windows 双击 `start.cmd`，macOS / Linux 运行 `./start.sh` 或 `npm start` |
+| `tts-voice-sender-v1.2.5-win-x64-with-node.zip` | **不需要**（已内置 Node.js 22 LTS） | 64 位 Windows 10 / 11 | 解压后双击 `start.cmd` 即可使用 |
+| `tts-voice-sender-v1.2.5-no-node.zip` | **需要** Node.js 22 或更高版本 | Windows / macOS / Linux | 先安装 Node.js 22+；Windows 双击 `start.cmd`，macOS / Linux 运行 `./start.sh` 或 `npm start` |
 
 - 两个包都已经包含运行所需的 `node_modules` 依赖，**不需要再执行 `npm install`**。
 - 不想安装 Node.js 的 Windows 用户，请直接下载 `win-x64-with-node` 版。
@@ -25,7 +25,7 @@
 - ⚠️ **其他 OneBot v11 协议端未实测**：除 SnowLuma 外的协议端（NapCat、Lagrange、LLOneBot 等）理论上兼容 OneBot v11 的 `record` 语音段，但本项目没有逐一验证。
 - 欢迎把实测通过的服务 / 协议端组合反馈到 Issue，帮助完善这份列表。
 
-## 本次内容（v1.2.4）
+## 本次内容（v1.2.5）
 
 - 支持 **16 家语音合成服务**：FishAudio、OpenAI、StepFun、DeepSeek、MiMo、Genie、Edge、GSV、GSVI、阿里云百炼、Azure、MiniMax、火山引擎、Gemini、ElevenLabs，以及用于接入未覆盖第三方接口的 **自定义 TTS(API)**。
 - **新增自定义供应商**：在提供商列表选择「自定义 TTS(API)」，填写完整请求地址、API Key（可选）与 JSON 请求体模板（支持 `{{text}}`、`{{model}}`、`{{voice}}`、`{{format}}`、`{{speed}}`、`{{apiKey}}` 占位符），并按需设置鉴权请求头、API Key 前缀与附加请求头，即可接入列表中没有的第三方 HTTP 语音接口；支持直接返回音频，或从 JSON 响应的指定字段读取 Base64（含 data URL）/ 音频 URL，WAV 输出同样自动加入 0.5 秒前导静音。
