@@ -64,10 +64,10 @@ test("FishAudio Base URL 带不带 /v1 都能拼出正确地址", () => {
   assert.equal(fishAudioEndpoint("https://api.fish.audio/v1/"), "https://api.fish.audio/v1/tts");
 });
 
-test("前导静音随机时长限制在 0.5 到 1 秒", () => {
+test("前导静音固定为 0.5 秒", () => {
   assert.equal(pickLeadingSilenceMs(() => 0), 500);
-  assert.equal(pickLeadingSilenceMs(() => 0.5), 750);
-  assert.equal(pickLeadingSilenceMs(() => 1), 1000);
+  assert.equal(pickLeadingSilenceMs(() => 0.5), 500);
+  assert.equal(pickLeadingSilenceMs(() => 1), 500);
 });
 
 test("MP3 / OPUS 使用 FishAudio 停顿标签实现前导延迟", async () => {
@@ -99,7 +99,7 @@ test("MP3 / OPUS 使用 FishAudio 停顿标签实现前导延迟", async () => {
     random: () => 1,
   });
   assert.equal(bodies[1].format, "opus");
-  assert.equal(bodies[1].text, "(long-break) 旧模型");
+  assert.equal(bodies[1].text, "(break) 旧模型");
 });
 
 test("配置代理时通过 ProxyAgent 请求并在完成后关闭", async () => {

@@ -35,29 +35,39 @@ test("端到端：保存配置 → 测试连接 → 读取群 → 试听 → 发
   const fishRequests = [];
   const openaiRequests = [];
   const oneBotRequests = [];
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  let fishActive = 0;
+  let fishMaxActive = 0;
 
   const fishServer = http.createServer(async (req, res) => {
-    const raw = await readBody(req);
-    const body = JSON.parse(raw);
-    if (req.url === "/v1/audio/speech") {
-      openaiRequests.push({ url: req.url, headers: req.headers, body });
-      if (String(body.input).includes("触发402")) {
-        res.writeHead(402, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: { message: "Insufficient quota" } }));
+    fishActive += 1;
+    fishMaxActive = Math.max(fishMaxActive, fishActive);
+    try {
+      const raw = await readBody(req);
+      const body = JSON.parse(raw);
+      if (req.url === "/v1/audio/speech") {
+        openaiRequests.push({ url: req.url, headers: req.headers, body });
+        if (String(body.input).includes("触发402")) {
+          res.writeHead(402, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: { message: "Insufficient quota" } }));
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": audioBytes.length });
+        res.end(audioBytes);
         return;
       }
+      fishRequests.push({ url: req.url, headers: req.headers, body });
+      if (String(body.text).includes("触发402")) {
+        res.writeHead(402, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ message: "Insufficient balance" }));
+        return;
+      }
+      if (String(body.text).includes("排队第一条")) await sleep(250);
       res.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": audioBytes.length });
       res.end(audioBytes);
-      return;
+    } finally {
+      fishActive -= 1;
     }
-    fishRequests.push({ url: req.url, headers: req.headers, body });
-    if (String(body.text).includes("触发402")) {
-      res.writeHead(402, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ message: "Insufficient balance" }));
-      return;
-    }
-    res.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": audioBytes.length });
-    res.end(audioBytes);
   });
 
   const oneBotServer = http.createServer(async (req, res) => {
@@ -289,6 +299,35 @@ test("端到端：保存配置 → 测试连接 → 读取群 → 试听 → 发
     assert.equal(payload.error.code, "TTS_PAYMENT_REQUIRED");
     assert.match(payload.error.message, /余额不足/);
     assert.equal(oneBotRequests.length, oneBotCountBeforeError);
+
+    // 9.5 发送队列：并发到达的两条发送请求会按顺序串行处理，而不是返回 409 或同时合成。
+    fishMaxActive = 0;
+    const fishCountBeforeQueue = fishRequests.length;
+    const [queueResponseA, queueResponseB] = await Promise.all([
+      fetch(`${appUrl}/api/send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "排队第一条" }),
+      }),
+      fetch(`${appUrl}/api/send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "排队第二条" }),
+      }),
+    ]);
+    const queuePayloadA = await queueResponseA.json();
+    const queuePayloadB = await queueResponseB.json();
+    assert.equal(queueResponseA.status, 200);
+    assert.equal(queueResponseB.status, 200);
+    assert.equal(queuePayloadA.result.ok, true);
+    assert.equal(queuePayloadB.result.ok, true);
+    assert.equal(queuePayloadA.result.messageId, 777);
+    assert.equal(queuePayloadB.result.messageId, 777);
+    assert.equal(fishMaxActive, 1);
+    assert.deepEqual(
+      fishRequests.slice(fishCountBeforeQueue).map((request) => request.body.text).slice(0, 2),
+      ["排队第一条", "排队第二条"],
+    );
 
     // 10. 切换到 OpenAI TTS：试听与发送改走 OpenAI 兼容接口，Fish 配置保持不变。
     response = await fetch(`${appUrl}/api/config`, {

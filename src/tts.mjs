@@ -35,10 +35,11 @@ export const TTS_ADAPTERS = {
   elevenlabs: synthesizeElevenLabs,
 };
 
-export function pickLeadingSilenceMs(random = Math.random) {
-  const value = Number(random());
-  const clamped = Number.isFinite(value) ? Math.min(0.999999, Math.max(0, value)) : 0.5;
-  return 500 + Math.floor(clamped * 501);
+// 固定 0.5 秒前导延迟（不再随机）。
+export const LEADING_SILENCE_MS = 500;
+
+export function pickLeadingSilenceMs() {
+  return LEADING_SILENCE_MS;
 }
 
 export function prepareText(rawText) {

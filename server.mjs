@@ -161,7 +161,8 @@ export function createApp({
 } = {}) {
   const store = new ConfigStore(configPath);
   store.load();
-  let sending = false;
+  // /api/send 的串行队列：后到的请求会等待前面的发送完成，再按顺序处理。
+  let sendChain = Promise.resolve();
 
   const oneBotOptions = { fetchImpl, WebSocketImpl };
   const ttsOptions = { fetchImpl };
@@ -275,10 +276,13 @@ export function createApp({
       }
 
       if (pathname === "/api/send" && req.method === "POST") {
-        if (sending) {
-          throw new AppError("上一条语音还在发送中，请稍候", { status: 409, code: "SEND_IN_PROGRESS" });
-        }
-        sending = true;
+        // 排队：等待前一条发送结束后再开始本条，而不是直接拒绝并发请求。
+        const previous = sendChain;
+        let release;
+        sendChain = new Promise((resolve) => {
+          release = resolve;
+        });
+        await previous;
         let streaming = false;
         try {
           const body = await readJsonBody(req);
@@ -359,7 +363,7 @@ export function createApp({
             throw error;
           }
         } finally {
-          sending = false;
+          release();
         }
         return;
       }

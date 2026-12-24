@@ -35,6 +35,9 @@ const els = {
   stepInput: $("step-input"),
   stepSynth: $("step-synth"),
   stepSend: $("step-send"),
+  queueBox: $("queue-box"),
+  queueList: $("queue-list"),
+  queueSummary: $("queue-summary"),
   feedback: $("feedback"),
   feedbackTitle: $("feedback-title"),
   feedbackMessage: $("feedback-message"),
@@ -143,7 +146,10 @@ const state = {
   providerDirty: {},
   groups: [],
   friends: [],
-  sending: false,
+  processing: false,
+  queue: [],
+  queueSeq: 0,
+  currentQueueId: null,
   previewing: false,
   previewUrl: null,
   testSeq: 0,
@@ -788,10 +794,14 @@ function updateCharCount() {
 }
 
 function setBusyControls() {
-  const busy = state.sending || state.previewing;
-  els.sendBtn.disabled = busy;
+  const busy = state.processing || state.previewing;
+  // 队列处理中仍可点击发送把新内容加入队列，因此发送按钮不随 processing 禁用。
   els.previewBtn.disabled = busy;
   els.quickTargetTypeBtn.disabled = busy || state.switchingTarget;
+  els.sendBtn.disabled = state.previewing;
+  els.sendBtn.classList.toggle("is-busy", state.processing);
+  els.sendBtn.title = state.processing ? "当前队列处理中，点击可将输入框中的文字加入队列" : "";
+  els.sendBtnLabel.textContent = state.processing ? "加入发送队列" : DEFAULT_SEND_LABEL;
 }
 
 function setSectionStatus(element, message, type = "") {
@@ -1132,7 +1142,7 @@ function applySavedConfig(config, section = null) {
   closePreview();
   resetSteps();
   hideFeedback();
-  els.sendBtnLabel.textContent = DEFAULT_SEND_LABEL;
+  setBusyControls();
 }
 
 async function saveConfigPatch({
@@ -1600,16 +1610,135 @@ function describeSuccess(result) {
   return `已发送到${targetTypeLabel(target.type)}${name}${id}${messageId} · 合成 ${formatMs(result.synthMs)} · 总计 ${formatMs(result.totalMs)}`;
 }
 
-function setSendBusy(busy) {
-  state.sending = busy;
-  els.sendBtn.classList.toggle("is-busy", busy);
+const QUEUE_STATUS_LABELS = {
+  queued: "排队中",
+  synthesizing: "合成中",
+  sending: "发送中",
+  done: "已发送",
+  error: "失败",
+};
+
+function renderQueue() {
+  const items = state.queue;
+  els.queueBox.hidden = items.length === 0;
+  if (items.length === 0) {
+    els.queueList.replaceChildren();
+    els.queueSummary.textContent = "";
+    return;
+  }
+  const pending = items.filter((item) => item.status === "queued").length;
+  const done = items.filter((item) => item.status === "done").length;
+  const failed = items.filter((item) => item.status === "error").length;
+  let summary;
+  if (state.processing) {
+    const currentIndex = items.findIndex((item) => item.id === state.currentQueueId);
+    const current = currentIndex >= 0 ? `第 ${currentIndex + 1} / ${items.length} 条` : "";
+    summary = `正在处理${current}${pending > 0 ? ` · 还有 ${pending} 条排队` : ""}`;
+  } else if (failed > 0) {
+    summary = `完成 ${done} 条 · 失败 ${failed} 条`;
+  } else {
+    summary = `已全部发送（${done} 条）`;
+  }
+  els.queueSummary.textContent = summary;
+  els.queueList.innerHTML = items
+    .map((item, index) => {
+      const label = QUEUE_STATUS_LABELS[item.status] ?? item.status;
+      const tip = item.status === "error" && item.error ? `${item.text}\n失败原因：${item.error}` : item.text;
+      return (
+        `<li class="queue-item" data-status="${escapeAttr(item.status)}" title="${escapeAttr(tip)}">` +
+        `<span class="queue-item-index">${index + 1}</span>` +
+        `<span class="queue-item-text">${escapeHtml(item.text)}</span>` +
+        `<span class="queue-item-status">${escapeHtml(label)}</span>` +
+        `</li>`
+      );
+    })
+    .join("");
+}
+
+async function processQueue() {
+  if (state.processing) return;
+  state.processing = true;
   setBusyControls();
+  renderQueue();
+
+  try {
+    while (true) {
+      const item = state.queue.find((entry) => entry.status === "queued");
+      if (!item) break;
+      state.currentQueueId = item.id;
+      item.status = "synthesizing";
+      renderQueue();
+
+      closePreview();
+      hideFeedback();
+      resetSteps();
+      setStep(els.stepInput, "done");
+      setStep(els.stepSynth, "active");
+      setStep(els.stepSend, "idle");
+      setBusyControls();
+
+      let result = null;
+      let failure = null;
+      try {
+        result = await sendWithProgress(item.text, (event) => {
+          if (event.type === "progress" && event.stage === "synthesizing") {
+            setStep(els.stepInput, "done");
+            setStep(els.stepSynth, "active");
+            setStep(els.stepSend, "idle");
+            if (item.status !== "synthesizing") {
+              item.status = "synthesizing";
+              renderQueue();
+            }
+          } else if (event.type === "progress" && event.stage === "sending") {
+            setStep(els.stepInput, "done");
+            setStep(els.stepSynth, "done");
+            setStep(els.stepSend, "active");
+            item.status = "sending";
+            renderQueue();
+          }
+        });
+      } catch (error) {
+        failure = error;
+      }
+
+      state.currentQueueId = null;
+      if (failure) {
+        item.status = "error";
+        item.error = failure.message || "发送失败";
+        if (els.stepSynth.dataset.state === "active") setStep(els.stepSynth, "error");
+        else setStep(els.stepSend, "error");
+        showFeedback("error", "语音发送失败", item.error || "请检查设置后重试");
+      } else {
+        item.status = "done";
+        setStep(els.stepInput, "done");
+        setStep(els.stepSynth, "done");
+        setStep(els.stepSend, "done");
+        showFeedback("success", "语音发送成功", describeSuccess(result));
+        showToast("语音已发送");
+        setStatus(els.onebotStatus, els.onebotStatusText, "ok", "OneBot 已连接");
+      }
+      renderQueue();
+    }
+  } finally {
+    state.processing = false;
+    state.currentQueueId = null;
+    setBusyControls();
+    renderQueue();
+    const failedCount = state.queue.filter((entry) => entry.status === "error").length;
+    if (failedCount > 0 && state.queue.length > 1) {
+      showToast(`发送队列处理完成，${failedCount} 条失败`);
+    }
+  }
 }
 
 async function handleSend() {
-  if (state.sending) return;
   const text = els.textInput.value.trim();
   if (!text) {
+    if (state.processing) {
+      showToast("请先输入要发送的文字");
+      els.textInput.focus();
+      return;
+    }
     resetSteps();
     setStep(els.stepInput, "error");
     showFeedback("error", "还没有文字", "请先输入要合成的文字，再点击确认发送。");
@@ -1622,55 +1751,32 @@ async function handleSend() {
     return;
   }
 
-  closePreview();
-  hideFeedback();
-  resetSteps();
-  setStep(els.stepInput, "done");
-  setStep(els.stepSynth, "active");
-  els.sendBtnLabel.textContent = "正在合成语音…";
-  setSendBusy(true);
+  if (!state.processing) {
+    // 新一轮发送：清掉上一轮已经结束的记录。
+    state.queue = state.queue.filter((item) => item.status === "queued");
+  }
+  const item = { id: ++state.queueSeq, text, status: "queued", error: "" };
+  state.queue.push(item);
 
-  // 开始发送后立即清空输入框，方便直接输入下一条；若发送失败且尚未输入新内容，则恢复原文。
+  // 点击发送后立即清空输入框，可直接继续输入下一条。
   els.textInput.value = "";
   updateCharCount();
   els.textInput.focus();
+  renderQueue();
 
-  try {
-    const result = await sendWithProgress(text, (event) => {
-      if (event.type === "progress" && event.stage === "synthesizing") {
-        setStep(els.stepInput, "done");
-        setStep(els.stepSynth, "active");
-        setStep(els.stepSend, "idle");
-        els.sendBtnLabel.textContent = "正在合成语音…";
-      } else if (event.type === "progress" && event.stage === "sending") {
-        setStep(els.stepInput, "done");
-        setStep(els.stepSynth, "done");
-        setStep(els.stepSend, "active");
-        els.sendBtnLabel.textContent = "正在发送到 OneBot…";
-      }
-    });
-    setStep(els.stepInput, "done");
-    setStep(els.stepSynth, "done");
-    setStep(els.stepSend, "done");
-    showFeedback("success", "语音发送成功", describeSuccess(result));
-    showToast("语音已发送");
-    setStatus(els.onebotStatus, els.onebotStatusText, "ok", "OneBot 已连接");
-  } catch (error) {
-    if (els.stepSynth.dataset.state === "active") setStep(els.stepSynth, "error");
-    else setStep(els.stepSend, "error");
-    if (!els.textInput.value.trim()) {
-      els.textInput.value = text;
-      updateCharCount();
-    }
-    showFeedback("error", "发送失败", error.message || "请检查设置后重试");
-  } finally {
-    setSendBusy(false);
-    els.sendBtnLabel.textContent = DEFAULT_SEND_LABEL;
+  if (state.processing) {
+    const waiting = state.queue.filter((entry) => entry.status === "queued").length;
+    showToast(waiting > 1 ? `已加入发送队列，前面还有 ${waiting - 1} 条` : "已加入发送队列");
+  } else {
+    void processQueue();
   }
 }
-
 async function handlePreview() {
   if (state.previewing) return;
+  if (state.processing) {
+    showToast("发送队列正在处理中，请稍候");
+    return;
+  }
   const text = els.textInput.value.trim();
   if (!text) {
     showFeedback("error", "还没有文字", "请先输入要试听的文字。");
@@ -1724,10 +1830,14 @@ async function handlePreview() {
 function handleTextInput() {
   updateCharCount();
   if (state.previewUrl || !els.previewBox.hidden) closePreview();
-  if (!state.sending) {
+  if (!state.processing) {
     resetSteps();
-    els.sendBtnLabel.textContent = DEFAULT_SEND_LABEL;
     hideFeedback();
+    // 开始输入下一条时，收起上一轮已经结束的队列记录。
+    if (state.queue.some((item) => item.status !== "queued")) {
+      state.queue = state.queue.filter((item) => item.status === "queued");
+      renderQueue();
+    }
   }
 }
 
@@ -1817,6 +1927,7 @@ function bindEvents() {
 async function init() {
   bindEvents();
   updateCharCount();
+  renderQueue();
   try {
     await loadConfig();
     checkOneBotStatus({ silent: true });

@@ -96,6 +96,17 @@
           <li id="step-send" data-state="idle"><span class="step-number">3</span><span>OneBot 发送</span></li>
         </ol>
 
+        <div class="queue-box" id="queue-box" hidden>
+          <div class="queue-head">
+            <span class="queue-title">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="m17 15.5 2.2 2.2L21 15.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              发送队列
+            </span>
+            <span class="queue-summary" id="queue-summary" aria-live="polite"></span>
+          </div>
+          <ol class="queue-list" id="queue-list"></ol>
+        </div>
+
         <div class="compose-actions">
           <button class="button secondary" id="preview-btn" type="button">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10v4h3l4 3V7l-4 3H5Zm10.2-1.5a5 5 0 0 1 0 7M17.8 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
