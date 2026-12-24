@@ -31,6 +31,8 @@
 - **新增自定义供应商**：在提供商列表选择「自定义 TTS(API)」，填写完整请求地址、API Key（可选）与 JSON 请求体模板（支持 `{{text}}`、`{{model}}`、`{{voice}}`、`{{format}}`、`{{speed}}`、`{{apiKey}}` 占位符），并按需设置鉴权请求头、API Key 前缀与附加请求头，即可接入列表中没有的第三方 HTTP 语音接口；支持直接返回音频，或从 JSON 响应的指定字段读取 Base64（含 data URL）/ 音频 URL，WAV 输出同样自动加入 0.5 秒前导静音。
 - **MiMo 模型补全**：MiMo TTS(API) 的模型列表加入全部 V2.5 语音模型：`mimo-v2.5-tts`、`mimo-v2.5-tts-voiceclone`、`mimo-v2.5-tts-voicedesign`、`mimo-v2.5-asr`。其中 VoiceClone 支持填写本机 wav / mp3 音色样本文件（读取后转成 data URL，≤ 10 MB）；VoiceDesign 在「参考文本 / 音色描述」中填写音色设计描述；`mimo-v2.5-asr` 是语音识别模型，仅列入模型列表，不能用于语音合成。
 - **模型列表按官方文档更新**：StepFun 新增 `stepaudio-2.5-tts`、`step-tts-2`；阿里云百炼新增 `qwen-audio-3.0-tts-flash`、`qwen-audio-3.0-tts-plus`；MiniMax 新增 `speech-2.6-hd`、`speech-2.6-turbo`；Gemini 新增 `gemini-3.8-flash-lite-tts`、`gemini-3.1-flash-tts-preview`；ElevenLabs 新增 `eleven_v4`、`eleven_v4_turbo`、`eleven_v3_conversational`。FishAudio 移除官方文档中不存在的 `drama`（保留 `drama-3`、`s2.1-pro-free`、`s1` 等仍可调用的旧模型）。同时修复 Gemini 3.8 返回完整 WAV 时被二次封装的问题。
+- **发送队列支持强制暂停 / 删除当前语音**：正在合成 / 发送 / 等待重试的条目旁新增「暂停」与「删除」按钮。点击后会立即中止当前合成或发送请求（上游 TTS 请求、Edge WebSocket、Genie 子进程、OneBot HTTP / WebSocket 请求都会随之取消），并自动暂停整个发送队列，后面的排队消息不会继续发出。点「暂停」的条目保留为「已暂停」，点「继续发送」会重新处理这条消息；点「删除」则从队列移除（若后面还有排队项则队列保持暂停，没有剩余则自动回到空闲）。
+- **修复重启后历史会话丢失**：之前关闭 cmd 窗口重启程序时，配置文件里的群聊 / 私聊历史会话没有被重新加载，只保留了当前正在使用的目标。现在启动时会正确合并 `targetHistory`，重启后之前的群聊 / 私聊历史记录仍会保留。
 - 设置页使用提供商卡片切换，每家服务的配置独立保存、互不覆盖；每家服务均可单独「测试连接」。
 - 每个 API 服务支持自定义 API Base URL、HTTP / HTTPS 代理与请求超时。
 - 每次合成自动在语音开头加入固定的 **0.5 秒**前导延迟：WAV 写入精确静音；FishAudio 的 MP3 / OPUS 使用停顿标签。

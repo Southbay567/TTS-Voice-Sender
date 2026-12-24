@@ -103,14 +103,27 @@ export function describeProvider(entry, providerConfig = {}) {
   };
 }
 
+// 把外部取消信号与 withHttp 自己的超时信号合并，用户点「暂停 / 删除」时可以立即中止上游请求。
+function combineAbortSignal(fetchImpl, signal) {
+  if (typeof fetchImpl !== "function" || !signal) return fetchImpl;
+  return (url, init = {}) => {
+    const combined = init.signal ? AbortSignal.any([init.signal, signal]) : signal;
+    return fetchImpl(url, { ...init, signal: combined });
+  };
+}
+
 export async function synthesizeSpeech({
   ttsConfig,
   text: rawText,
   fetchImpl = globalThis.fetch,
   proxyAgentFactory,
   random = Math.random,
+  signal,
   ...adapterOptions
 } = {}) {
+  if (signal?.aborted) {
+    throw new AppError("语音合成已取消", { status: 499, code: "TTS_ABORTED" });
+  }
   const text = prepareText(rawText);
   const providerId = String(ttsConfig?.provider ?? "");
   const entry = getProvider(providerId);
@@ -130,16 +143,25 @@ export async function synthesizeSpeech({
 
   const config = { ...entry.defaults, ...(ttsConfig.providers?.[entry.id] ?? {}) };
   const leadingSilenceMs = pickLeadingSilenceMs(random);
-  const result = await adapter({
-    config,
-    text,
-    provider: entry,
-    leadingSilenceMs,
-    fetchImpl,
-    timeoutMs: timeoutMsFrom(config, 60),
-    proxyAgentFactory,
-    ...adapterOptions,
-  });
+  let result;
+  try {
+    result = await adapter({
+      config,
+      text,
+      provider: entry,
+      leadingSilenceMs,
+      fetchImpl: combineAbortSignal(fetchImpl, signal),
+      timeoutMs: timeoutMsFrom(config, 60),
+      proxyAgentFactory,
+      ...adapterOptions,
+      signal,
+    });
+  } catch (error) {
+    if (signal?.aborted) {
+      throw new AppError("语音合成已取消", { status: 499, code: "TTS_ABORTED", cause: error });
+    }
+    throw error;
+  }
 
   let { audio, mimeType } = result;
   const format = normalizeAudioFormat(result.format, mimeType);

@@ -43,16 +43,26 @@ function extractHttpError(rawText, status) {
   return `HTTP ${status}: ${raw.slice(0, 200)}`;
 }
 
-async function httpCall(onebot, action, params, { fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_ONEBOT_TIMEOUT_MS } = {}) {
+async function httpCall(
+  onebot,
+  action,
+  params,
+  { fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_ONEBOT_TIMEOUT_MS, signal } = {},
+) {
   if (typeof fetchImpl !== "function") {
     throw new AppError("当前运行环境不支持 fetch", { status: 500, code: "FETCH_UNAVAILABLE" });
   }
   if (!onebot?.httpUrl) {
     throw new AppError("请先填写 OneBot HTTP 地址", { status: 400, code: "ONEBOT_CONFIG_INCOMPLETE" });
   }
+  if (signal?.aborted) {
+    throw new AppError("OneBot 请求已取消", { status: 499, code: "ONEBOT_ABORTED" });
+  }
 
   const actionUrl = `${trimTrailingSlash(onebot.httpUrl)}/${action}`;
   const accessToken = String(onebot.accessToken ?? "");
+  const abortedError = (cause) =>
+    new AppError("OneBot 请求已取消", { status: 499, code: "ONEBOT_ABORTED", cause });
 
   const attempt = async (useQueryToken) => {
     let url = actionUrl;
@@ -64,15 +74,18 @@ async function httpCall(onebot, action, params, { fetchImpl = globalThis.fetch, 
       url = parsed.toString();
     }
 
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const requestSignal = signal ? AbortSignal.any([timeoutSignal, signal]) : timeoutSignal;
     let response;
     try {
       response = await fetchImpl(url, {
         method: "POST",
         headers,
         body: JSON.stringify(params ?? {}),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: requestSignal,
       });
     } catch (error) {
+      if (signal?.aborted) throw abortedError(error);
       if (error?.name === "TimeoutError" || error?.name === "AbortError") {
         throw new AppError("连接 OneBot 超时，请检查地址、Token 和协议端服务是否正常", {
           status: 504,
@@ -87,7 +100,13 @@ async function httpCall(onebot, action, params, { fetchImpl = globalThis.fetch, 
       });
     }
 
-    const rawText = await response.text();
+    let rawText;
+    try {
+      rawText = await response.text();
+    } catch (error) {
+      if (signal?.aborted) throw abortedError(error);
+      throw error;
+    }
     if ((response.status === 401 || response.status === 403) && accessToken && !useQueryToken) {
       return { authRetry: true };
     }
@@ -114,7 +133,6 @@ async function httpCall(onebot, action, params, { fetchImpl = globalThis.fetch, 
   if (payload?.authRetry) payload = await attempt(true);
   return unwrapActionResponse(payload, action);
 }
-
 function decodeWsData(data) {
   if (typeof data === "string") return Promise.resolve(data);
   if (data instanceof ArrayBuffer) return Promise.resolve(Buffer.from(data).toString("utf8"));
@@ -133,7 +151,7 @@ function buildWsUrl(wsUrl, accessToken) {
   return parsed.toString();
 }
 
-function wsCall(onebot, action, params, { WebSocketImpl = globalThis.WebSocket, timeoutMs = DEFAULT_ONEBOT_TIMEOUT_MS } = {}) {
+function wsCall(onebot, action, params, { WebSocketImpl = globalThis.WebSocket, timeoutMs = DEFAULT_ONEBOT_TIMEOUT_MS, signal } = {}) {
   if (typeof WebSocketImpl !== "function") {
     throw new AppError("当前 Node.js 不支持内置 WebSocket，请升级到 Node.js 22 或更高版本", {
       status: 500,
@@ -156,6 +174,7 @@ function wsCall(onebot, action, params, { WebSocketImpl = globalThis.WebSocket, 
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       try {
         socket?.close();
       } catch {
@@ -164,6 +183,9 @@ function wsCall(onebot, action, params, { WebSocketImpl = globalThis.WebSocket, 
       if (error) reject(error);
       else resolve(value);
     };
+
+    const onAbort = () =>
+      finish(new AppError("OneBot 请求已取消", { status: 499, code: "ONEBOT_ABORTED" }));
 
     const timer = setTimeout(() => {
       finish(
@@ -185,6 +207,14 @@ function wsCall(onebot, action, params, { WebSocketImpl = globalThis.WebSocket, 
         }),
       );
       return;
+    }
+
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener("abort", onAbort, { once: true });
     }
 
     socket.addEventListener("open", () => {

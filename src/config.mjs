@@ -272,7 +272,27 @@ export function mergeConfig(current, patch) {
       targetName: typeof target?.targetName === "string" ? target.targetName : "",
     };
   }
-  base.onebot.targetHistory = normalizeTargetHistory(base.onebot.targetHistory);
+  const baseHistory = normalizeTargetHistory(base.onebot.targetHistory);
+  const patchHistory = Object.hasOwn(onebotPatch, "targetHistory")
+    ? normalizeTargetHistory(onebotPatch.targetHistory)
+    : null;
+  if (patchHistory) {
+    // 重新加载配置文件时把文件中保存的历史会话合并回来（补丁中的顺序优先，再补充已有历史），
+    // 否则启动时只会在下面记录当前目标，之前的历史记录会全部丢失。
+    for (const type of ["group", "user"]) {
+      const seen = new Set();
+      const merged = [];
+      for (const item of [...patchHistory[type], ...baseHistory[type]]) {
+        if (seen.has(item.targetId)) continue;
+        seen.add(item.targetId);
+        merged.push(item);
+        if (merged.length >= MAX_TARGET_HISTORY) break;
+      }
+      base.onebot.targetHistory[type] = merged;
+    }
+  } else {
+    base.onebot.targetHistory = baseHistory;
+  }
 
   const applyTargetPatch = (type, patch) => {
     if (!isObject(patch)) return;

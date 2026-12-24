@@ -140,12 +140,16 @@ function buildSsmlMessage(ssml, requestId) {
   );
 }
 
-async function synthesizeOnce({ voice, text, rate, volume, pitch, agent, timeoutMs, clockOffsetMs, WebSocketImpl }) {
+async function synthesizeOnce({ voice, text, rate, volume, pitch, agent, timeoutMs, clockOffsetMs, WebSocketImpl, signal }) {
   const url = await buildEdgeSynthUrl({ clockOffsetMs });
   const connectionTimeoutMs = Math.max(1000, Math.min(timeoutMs, 15000));
   const requestId = randomUUID().replaceAll("-", "");
 
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new AppError("Edge TTS 合成已取消", { status: 499, code: "TTS_ABORTED" }));
+      return;
+    }
     let ws;
     try {
       ws = new WebSocketImpl(url, {
@@ -164,6 +168,7 @@ async function synthesizeOnce({ voice, text, rate, volume, pitch, agent, timeout
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       try {
         ws.close();
       } catch {
@@ -172,6 +177,8 @@ async function synthesizeOnce({ voice, text, rate, volume, pitch, agent, timeout
       if (error) reject(error);
       else resolve(audio);
     };
+    const onAbort = () => finish(new AppError("Edge TTS 合成已取消", { status: 499, code: "TTS_ABORTED" }));
+    signal?.addEventListener("abort", onAbort, { once: true });
     const timer = setTimeout(() => {
       finish(new Error(`Edge TTS 合成超时（超过 ${Math.round(timeoutMs / 1000)} 秒）`));
     }, timeoutMs);
@@ -227,6 +234,7 @@ export async function synthesizeEdge({
   WebSocketImpl = WebSocket,
   agentFactory = (url) => new HttpsProxyAgent(url),
   clockOffsetMs = 0,
+  signal,
 }) {
   const voice = requireConfigValue(config, "voice", " Edge TTS 音色");
   const limitMs = timeoutMs ?? timeoutMsFrom(config, 60);
@@ -253,6 +261,7 @@ export async function synthesizeEdge({
     agent,
     timeoutMs: limitMs,
     WebSocketImpl,
+    signal,
   };
 
   try {

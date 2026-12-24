@@ -174,6 +174,7 @@ const state = {
   queue: [],
   queueSeq: 0,
   currentQueueId: null,
+  currentAbort: null,
   queuePaused: false,
   pausedItemId: null,
   pauseRequested: false,
@@ -1753,7 +1754,7 @@ function parseSseLine(line, onEvent) {
   onEvent(payload);
 }
 
-async function sendWithProgress(text, onEvent) {
+async function sendWithProgress(text, onEvent, signal) {
   const response = await fetch("/api/send", {
     method: "POST",
     headers: {
@@ -1761,6 +1762,7 @@ async function sendWithProgress(text, onEvent) {
       Accept: "application/x-ndjson",
     },
     body: JSON.stringify({ text }),
+    signal,
   });
 
   const contentType = String(response.headers.get("content-type") ?? "");
@@ -1822,12 +1824,27 @@ const QUEUE_STATUS_LABELS = {
   done: "已发送",
   error: "失败",
   skipped: "已跳过",
+  paused: "已暂停",
 };
 
 // 每条消息失败后自动重试 MAX_AUTO_RETRIES 次；重试仍失败则自动暂停整个队列。
 const MAX_AUTO_RETRIES = 1;
 const RETRY_DELAY_MS = 1000;
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms, signal) =>
+  new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const finish = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    signal?.addEventListener("abort", finish, { once: true });
+  });
+const isWaitingQueueItem = (item) => item.status === "queued" || item.status === "paused";
 
 function renderQueue() {
   const items = state.queue;
@@ -1840,13 +1857,14 @@ function renderQueue() {
     els.queuePauseBtn.hidden = true;
     return;
   }
-  const pending = items.filter((item) => item.status === "queued").length;
+  const pending = items.filter(isWaitingQueueItem).length;
   const done = items.filter((item) => item.status === "done").length;
   const failed = items.filter((item) => item.status === "error").length;
   const skipped = items.filter((item) => item.status === "skipped").length;
   const pauseRequested = state.pauseRequested && state.processing && pending > 0;
+  const pausedWaiting = items.find((item) => item.status === "paused") ?? null;
 
-  // 「暂停队列」只在处理中且后面还有排队条目时显示。
+  // 「暂停队列」只在处理中且后面还有排队条目时显示（优雅暂停：当前条完成后暂停）。
   els.queuePauseBtn.hidden = !(state.processing && pending > 0 && !state.queuePaused);
   els.queuePauseBtn.disabled = pauseRequested;
   els.queuePauseBtn.textContent = pauseRequested ? "当前条完成后暂停…" : "暂停队列";
@@ -1860,6 +1878,9 @@ function renderQueue() {
     if (state.pausedItemId) {
       const pausedIndex = items.findIndex((item) => item.id === state.pausedItemId);
       summary = `已暂停${pausedIndex >= 0 ? ` · 第 ${pausedIndex + 1} 条重试后仍失败` : ""}${pending > 0 ? ` · 还有 ${pending} 条等待` : ""}`;
+    } else if (pausedWaiting) {
+      const pausedIndex = items.findIndex((item) => item.id === pausedWaiting.id);
+      summary = `已强制暂停${pausedIndex >= 0 ? ` · 第 ${pausedIndex + 1} 条` : ""}${pending > 1 ? ` · 还有 ${pending - 1} 条等待` : ""}`;
     } else {
       summary = `已手动暂停 · ${pending} 条等待发送`;
     }
@@ -1881,28 +1902,43 @@ function renderQueue() {
       ? `「${pausedItem.text}」自动重试 ${MAX_AUTO_RETRIES} 次后仍失败：${pausedItem.error || "发送失败"}。队列已暂停，请选择重试此条或跳过并继续。`
       : "队列已暂停，请选择重试或跳过。";
   } else if (manualPaused) {
-    els.queuePausedText.textContent = `队列已手动暂停，还有 ${pending} 条等待发送。可以继续发送，也可以删除单条或清空排队消息。`;
+    if (pausedWaiting) {
+      const others = pending - 1;
+      els.queuePausedText.textContent = `「${pausedWaiting.text}」已强制暂停，队列已自动暂停${others > 0 ? `，后面还有 ${others} 条等待` : ""}。点击「继续发送」会重新处理这条消息，也可以删除它或清空排队。`;
+    } else {
+      els.queuePausedText.textContent = `队列已手动暂停，还有 ${pending} 条等待发送。可以继续发送，也可以删除单条或清空排队消息。`;
+    }
   } else {
     els.queuePausedText.textContent = "";
   }
 
   els.queueList.innerHTML = items
     .map((item, index) => {
-      const label =
+      const baseLabel =
         item.status === "retrying"
           ? `重试中（${item.retryCount}/${MAX_AUTO_RETRIES}）`
           : QUEUE_STATUS_LABELS[item.status] ?? item.status;
+      const label = item.abortAction === "delete" ? "删除中…" : item.abortAction === "pause" ? "暂停中…" : baseLabel;
       const tip = item.status === "error" && item.error ? `${item.text}\n失败原因：${item.error}` : item.text;
-      const removeBtn =
-        item.status === "queued"
-          ? `<button type="button" class="queue-item-del" data-remove-id="${item.id}" title="从队列中删除这条排队消息">删除</button>`
-          : "";
+      const isCurrent =
+        state.processing &&
+        item.id === state.currentQueueId &&
+        ["synthesizing", "sending", "retrying"].includes(item.status);
+      let actions = "";
+      if (isCurrent) {
+        const busy = item.abortAction ? " disabled" : "";
+        actions =
+          `<button type="button" class="queue-item-pause" data-pause-id="${item.id}" title="强制暂停正在处理的这条语音，并自动暂停整个发送队列"${busy}>暂停</button>` +
+          `<button type="button" class="queue-item-del" data-remove-id="${item.id}" title="强制删除正在处理的这条语音，并自动暂停整个发送队列"${busy}>删除</button>`;
+      } else if (item.status === "queued" || item.status === "paused") {
+        actions = `<button type="button" class="queue-item-del" data-remove-id="${item.id}" title="${item.status === "paused" ? "从队列中删除这条已暂停的消息" : "从队列中删除这条排队消息"}">删除</button>`;
+      }
       return (
         `<li class="queue-item" data-status="${escapeAttr(item.status)}" title="${escapeAttr(tip)}">` +
         `<span class="queue-item-index">${index + 1}</span>` +
         `<span class="queue-item-text">${escapeHtml(item.text)}</span>` +
         `<span class="queue-item-status">${escapeHtml(label)}</span>` +
-        removeBtn +
+        actions +
         `</li>`
       );
     })
@@ -1923,8 +1959,10 @@ async function processQueue() {
       item.attempts = 0;
       item.retryCount = 0;
       item.error = "";
+      item.abortAction = "";
       let result = null;
       let failure = null;
+      let cancelled = false;
 
       // 初次尝试 + 最多 MAX_AUTO_RETRIES 次自动重试。
       while (true) {
@@ -1942,29 +1980,42 @@ async function processQueue() {
 
         result = null;
         failure = null;
+        const controller = new AbortController();
+        state.currentAbort = controller;
         try {
-          result = await sendWithProgress(item.text, (event) => {
-            if (event.type === "progress" && event.stage === "synthesizing") {
-              setStep(els.stepInput, "done");
-              setStep(els.stepSynth, "active");
-              setStep(els.stepSend, "idle");
-              if (item.status !== "synthesizing") {
-                item.status = "synthesizing";
+          result = await sendWithProgress(
+            item.text,
+            (event) => {
+              if (controller.signal.aborted || item.abortAction) return;
+              if (event.type === "progress" && event.stage === "synthesizing") {
+                setStep(els.stepInput, "done");
+                setStep(els.stepSynth, "active");
+                setStep(els.stepSend, "idle");
+                if (item.status !== "synthesizing") {
+                  item.status = "synthesizing";
+                  renderQueue();
+                }
+              } else if (event.type === "progress" && event.stage === "sending") {
+                setStep(els.stepInput, "done");
+                setStep(els.stepSynth, "done");
+                setStep(els.stepSend, "active");
+                item.status = "sending";
                 renderQueue();
               }
-            } else if (event.type === "progress" && event.stage === "sending") {
-              setStep(els.stepInput, "done");
-              setStep(els.stepSynth, "done");
-              setStep(els.stepSend, "active");
-              item.status = "sending";
-              renderQueue();
-            }
-          });
+            },
+            controller.signal,
+          );
         } catch (error) {
           failure = error;
+        } finally {
+          if (state.currentAbort === controller) state.currentAbort = null;
         }
 
         if (!failure) break;
+        if (item.abortAction || controller.signal.aborted) {
+          cancelled = true;
+          break;
+        }
         item.error = failure.message || "发送失败";
         if (item.attempts > MAX_AUTO_RETRIES) break;
 
@@ -1978,10 +2029,63 @@ async function processQueue() {
           `${item.error} · ${Math.round(RETRY_DELAY_MS / 100) / 10} 秒后进行第 ${item.attempts} 次自动重试（最多 ${MAX_AUTO_RETRIES} 次）`,
         );
         renderQueue();
-        await sleep(RETRY_DELAY_MS);
+        const retryController = new AbortController();
+        state.currentAbort = retryController;
+        await sleep(RETRY_DELAY_MS, retryController.signal);
+        if (state.currentAbort === retryController) state.currentAbort = null;
+        if (item.abortAction || retryController.signal.aborted) {
+          cancelled = true;
+          break;
+        }
       }
 
       state.currentQueueId = null;
+      state.currentAbort = null;
+
+      if (cancelled) {
+        const action = item.abortAction || "pause";
+        item.abortAction = "";
+        const preview = item.text.length > 14 ? `${item.text.slice(0, 14)}…` : item.text;
+        if (action === "delete") {
+          const index = state.queue.indexOf(item);
+          if (index >= 0) state.queue.splice(index, 1);
+          const remaining = state.queue.filter(isWaitingQueueItem).length;
+          state.pauseRequested = false;
+          state.pausedItemId = null;
+          resetSteps();
+          hideFeedback();
+          if (remaining > 0) {
+            state.queuePaused = true;
+            showFeedback(
+              "info",
+              "已删除正在处理的语音，发送队列已暂停",
+              `「${preview}」已从队列删除，后面还有 ${remaining} 条等待发送。点击「继续发送」可继续处理后面的消息。`,
+            );
+            showToast(`已删除正在处理的语音，队列已暂停（还有 ${remaining} 条）`);
+          } else {
+            state.queuePaused = false;
+            showToast("已删除正在处理的语音");
+          }
+        } else {
+          item.status = "paused";
+          item.error = "";
+          item.attempts = 0;
+          item.retryCount = 0;
+          state.queuePaused = true;
+          state.pauseRequested = false;
+          state.pausedItemId = null;
+          resetSteps();
+          hideFeedback();
+          const others = state.queue.filter(isWaitingQueueItem).length - 1;
+          showFeedback(
+            "info",
+            "当前语音已强制暂停，发送队列已暂停",
+            `「${preview}」的合成/发送已中止并保留在队列中${others > 0 ? `，后面还有 ${others} 条等待` : ""}。点击「继续发送」会重新处理这条消息，也可以删除它或清空排队。`,
+          );
+          showToast("已强制暂停当前语音，发送队列已暂停");
+        }
+        break;
+      }
 
       if (failure) {
         item.status = "error";
@@ -2013,6 +2117,7 @@ async function processQueue() {
   } finally {
     state.processing = false;
     state.currentQueueId = null;
+    state.currentAbort = null;
     if (state.pauseRequested) {
       state.pauseRequested = false;
       const remaining = state.queue.filter((entry) => entry.status === "queued").length;
@@ -2071,7 +2176,7 @@ function handleQueueSkip() {
 
 function handleQueuePauseClick() {
   if (!state.processing || state.queuePaused || state.pauseRequested) return;
-  const pending = state.queue.filter((entry) => entry.status === "queued").length;
+  const pending = state.queue.filter(isWaitingQueueItem).length;
   if (pending === 0) return;
   state.pauseRequested = true;
   renderQueue();
@@ -2082,6 +2187,14 @@ function handleQueueResume() {
   if (state.processing || !state.queuePaused || state.pausedItemId) return;
   state.queuePaused = false;
   state.pauseRequested = false;
+  for (const item of state.queue) {
+    if (item.status !== "paused") continue;
+    item.status = "queued";
+    item.error = "";
+    item.attempts = 0;
+    item.retryCount = 0;
+    item.abortAction = "";
+  }
   renderQueue();
   setBusyControls();
   if (state.queue.some((entry) => entry.status === "queued")) {
@@ -2092,8 +2205,8 @@ function handleQueueResume() {
 
 function handleQueueClear() {
   if (state.processing || !state.queuePaused || state.pausedItemId) return;
-  const waiting = state.queue.filter((entry) => entry.status === "queued").length;
-  state.queue = state.queue.filter((entry) => entry.status !== "queued");
+  const waiting = state.queue.filter(isWaitingQueueItem).length;
+  state.queue = state.queue.filter((entry) => !isWaitingQueueItem(entry));
   state.queuePaused = false;
   state.pauseRequested = false;
   renderQueue();
@@ -2101,15 +2214,49 @@ function handleQueueClear() {
   showToast(waiting > 0 ? `已清空排队中的 ${waiting} 条消息` : "没有排队中的消息");
 }
 
+function handleQueueItemPause(event) {
+  const button = event.target instanceof HTMLElement ? event.target.closest("[data-pause-id]") : null;
+  if (!button) return;
+  const id = Number(button.dataset.pauseId);
+  const item = state.queue.find((entry) => entry.id === id);
+  if (!item || item.abortAction) return;
+  if (!state.processing || state.currentQueueId !== id) return;
+  if (!["synthesizing", "sending", "retrying"].includes(item.status)) return;
+  // 强制暂停：立即中止当前请求，由 processQueue 收尾并自动暂停整个队列。
+  item.abortAction = "pause";
+  const controller = state.currentAbort;
+  if (controller && !controller.signal.aborted) controller.abort();
+  renderQueue();
+}
+
 function handleQueueItemRemove(event) {
   const button = event.target instanceof HTMLElement ? event.target.closest("[data-remove-id]") : null;
   if (!button) return;
   const id = Number(button.dataset.removeId);
-  const index = state.queue.findIndex((entry) => entry.id === id && entry.status === "queued");
+  const item = state.queue.find((entry) => entry.id === id);
+  if (!item) return;
+
+  // 正在合成 / 发送 / 等待重试的当前条目：先中止请求，由 processQueue 统一移除并自动暂停队列。
+  if (
+    state.processing &&
+    state.currentQueueId === id &&
+    ["synthesizing", "sending", "retrying"].includes(item.status)
+  ) {
+    if (item.abortAction === "delete") return;
+    item.abortAction = "delete";
+    const controller = state.currentAbort;
+    if (controller && !controller.signal.aborted) controller.abort();
+    renderQueue();
+    return;
+  }
+
+  const index = state.queue.findIndex(
+    (entry) => entry.id === id && (entry.status === "queued" || entry.status === "paused"),
+  );
   if (index < 0) return;
   const [removed] = state.queue.splice(index, 1);
-  if (state.queuePaused && !state.pausedItemId && !state.queue.some((entry) => entry.status === "queued")) {
-    // 手动暂停状态下删光了排队消息，自动恢复空闲状态。
+  if (state.queuePaused && !state.pausedItemId && !state.queue.some(isWaitingQueueItem)) {
+    // 手动 / 强制暂停状态下删光了等待消息，自动恢复空闲状态。
     state.queuePaused = false;
     state.pauseRequested = false;
   }
@@ -2118,6 +2265,7 @@ function handleQueueItemRemove(event) {
   const preview = removed.text.length > 14 ? `${removed.text.slice(0, 14)}…` : removed.text;
   showToast(`已删除排队消息：${preview}`);
 }
+
 async function handleSend() {
   if (state.queuePaused) {
     showToast(
@@ -2427,7 +2575,8 @@ function bindEvents() {
   els.queuePauseBtn.addEventListener("click", handleQueuePauseClick);
   els.queueResumeBtn.addEventListener("click", handleQueueResume);
   els.queueClearBtn.addEventListener("click", handleQueueClear);
-  els.queueList.addEventListener("click", handleQueueItemRemove);
+  els.queueList.addEventListener("click", handleQueueItemPause);
+els.queueList.addEventListener("click", handleQueueItemRemove);
   els.settingsClose.addEventListener("click", handleCancelAndClose);
   els.saveCloseSettings.addEventListener("click", handleSaveAndClose);
   els.cancelCloseSettings.addEventListener("click", handleCancelAndClose);

@@ -1137,3 +1137,89 @@ test("自定义 TTS：模板 / 请求头 / 响应字段错误会给出明确提�
     (error) => error instanceof AppError && error.code === "TTS_INVALID_AUDIO",
   );
 });
+
+test("外部取消信号会中止进行中的语音合成请求", async () => {
+  const controller = new AbortController();
+  let capturedSignal;
+  const pending = synthesizeSpeech({
+    ttsConfig: makeTts("openai", { apiKey: "key" }),
+    text: "你好",
+    signal: controller.signal,
+    fetchImpl: (url, options) => {
+      capturedSignal = options.signal;
+      return new Promise((resolve, reject) => {
+        options.signal.addEventListener("abort", () => {
+          const error = new Error("aborted");
+          error.name = "AbortError";
+          reject(error);
+        });
+      });
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.ok(capturedSignal);
+  assert.equal(capturedSignal.aborted, false);
+  controller.abort();
+  await assert.rejects(pending, (error) => error instanceof AppError && error.code === "TTS_ABORTED");
+  assert.equal(capturedSignal.aborted, true);
+
+  await assert.rejects(
+    () =>
+      synthesizeSpeech({
+        ttsConfig: makeTts("openai", { apiKey: "key" }),
+        text: "你好",
+        signal: controller.signal,
+        fetchImpl: async () => new Response(""),
+      }),
+    (error) => error instanceof AppError && error.code === "TTS_ABORTED",
+  );
+});
+
+test("取消信号会关闭进行中的 Edge TTS WebSocket 连接", async () => {
+  class FakeWebSocket extends EventEmitter {
+    static last;
+    constructor() {
+      super();
+      FakeWebSocket.last = this;
+      this.closed = false;
+    }
+    send() {}
+    close() {
+      this.closed = true;
+    }
+  }
+
+  const controller = new AbortController();
+  const pending = synthesizeSpeech({
+    ttsConfig: makeTts("edge", { voice: "zh-CN-XiaoxiaoNeural" }),
+    text: "你好",
+    signal: controller.signal,
+    WebSocketImpl: FakeWebSocket,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.ok(FakeWebSocket.last);
+  controller.abort();
+  await assert.rejects(pending, (error) => error instanceof AppError && error.code === "TTS_ABORTED");
+  assert.equal(FakeWebSocket.last.closed, true);
+});
+
+test("取消信号会结束进行中的 Genie TTS Python 子进程", async () => {
+  let killed = false;
+  const child = new EventEmitter();
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  child.kill = () => {
+    killed = true;
+  };
+  const controller = new AbortController();
+  const pending = synthesizeSpeech({
+    ttsConfig: makeTts("genie", { characterName: "mika" }),
+    text: "你好",
+    signal: controller.signal,
+    spawnImpl: () => child,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  controller.abort();
+  await assert.rejects(pending, (error) => error instanceof AppError && error.code === "TTS_ABORTED");
+  assert.equal(killed, true);
+});

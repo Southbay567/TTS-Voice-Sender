@@ -427,3 +427,96 @@ test("端到端：保存配置 → 测试连接 → 读取群 → 试听 → 发
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test("取消正在处理的发送请求：中止上游合成、不调用 OneBot 且释放发送队列", async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "tts-sender-cancel-"));
+  const configPath = path.join(tempDir, "config.json");
+  const audioBytes = makeWav(Buffer.from([1, 2, 3, 4]));
+  let ttsMode = "hang";
+  let ttsRequests = 0;
+  let ttsAborted = false;
+  const oneBotActions = [];
+
+  const ttsServer = http.createServer(async (req, res) => {
+    ttsRequests += 1;
+    await readBody(req);
+    if (ttsMode === "hang") {
+      res.on("close", () => {
+        if (!res.writableEnded) ttsAborted = true;
+      });
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": audioBytes.length });
+    res.end(audioBytes);
+  });
+
+  const oneBotServer = http.createServer(async (req, res) => {
+    await readBody(req);
+    const action = req.url.split("?")[0].replace(/^\//, "");
+    oneBotActions.push(action);
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ status: "ok", retcode: 0, data: action === "send_group_msg" ? { message_id: 88 } : null }));
+  });
+
+  const ttsUrl = await listen(ttsServer);
+  const oneBotUrl = await listen(oneBotServer);
+  const app = createApp({ configPath, logger: { info() {}, error() {} } });
+  const appUrl = await listen(app.server);
+
+  try {
+    let response = await fetch(`${appUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tts: {
+          provider: "openai",
+          providers: {
+            openai: { baseUrl: `${ttsUrl}/v1`, apiKey: "cancel-key", model: "tts-1", voice: "alloy", format: "wav" },
+          },
+        },
+        onebot: { transport: "http", httpUrl: oneBotUrl, targetType: "group", targetId: "123456", targetName: "测试群" },
+      }),
+    });
+    assert.equal(response.status, 200);
+
+    // 1. 启动流式发送；读到「正在合成」后模拟前端点击暂停 / 删除而中止连接
+    const controller = new AbortController();
+    response = await fetch(`${appUrl}/api/send`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
+      body: JSON.stringify({ text: "正在合成的语音" }),
+      signal: controller.signal,
+    });
+    assert.equal(response.status, 200);
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    const first = decoder.decode((await reader.read()).value);
+    assert.match(first, /"stage":"synthesizing"/);
+    controller.abort();
+    await reader.cancel().catch(() => {});
+
+    // 等待服务端感知断开并中止上游 TTS 请求
+    const deadline = Date.now() + 4000;
+    while (!ttsAborted && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(ttsAborted, true, "客户端断开后应中止上游 TTS 请求");
+    assert.equal(oneBotActions.filter((action) => action === "send_group_msg").length, 0, "已取消的语音不应发送给 OneBot");
+
+    // 2. 发送队列应已释放：后续请求（用户点击继续发送后）可正常完成
+    ttsMode = "ok";
+    response = await fetch(`${appUrl}/api/send`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
+      body: JSON.stringify({ text: "继续发送" }),
+    });
+    assert.equal(response.status, 200);
+    const body = await response.text();
+    assert.match(body, /"type":"result"/);
+    assert.equal(oneBotActions.filter((action) => action === "send_group_msg").length, 1);
+    assert.equal(ttsRequests, 2);
+  } finally {
+    await close(app.server);
+    await close(ttsServer);
+    await close(oneBotServer);
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

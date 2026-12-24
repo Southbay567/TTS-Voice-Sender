@@ -288,9 +288,17 @@ export function createApp({
         sendChain = new Promise((resolve) => {
           release = resolve;
         });
-        await previous;
+        // 客户端断开连接（例如在队列里点「暂停 / 删除」）时，立即中止本次合成 / 发送。
+        const abortController = new AbortController();
+        const onResponseClose = () => {
+          if (!res.writableEnded) abortController.abort();
+        };
+        res.on("close", onResponseClose);
         let streaming = false;
         try {
+          await previous;
+          if (abortController.signal.aborted) return;
+
           const body = await readJsonBody(req);
           const text = prepareText(body.text);
           const config = store.get();
@@ -323,8 +331,16 @@ export function createApp({
           }
 
           const synthStarted = Date.now();
-          const speech = await synthesizeSpeech({ ttsConfig: config.tts, text, ...ttsOptions });
+          const speech = await synthesizeSpeech({
+            ttsConfig: config.tts,
+            text,
+            ...ttsOptions,
+            signal: abortController.signal,
+          });
           const synthMs = Date.now() - synthStarted;
+          if (abortController.signal.aborted) {
+            throw new AppError("请求已取消", { status: 499, code: "REQUEST_CANCELLED" });
+          }
           if (streaming) {
             writeNdjson(res, {
               type: "progress",
@@ -336,7 +352,10 @@ export function createApp({
           }
 
           const sendStarted = Date.now();
-          const sent = await sendVoiceViaOneBot(config.onebot, speech.audio, oneBotOptions);
+          const sent = await sendVoiceViaOneBot(config.onebot, speech.audio, {
+            ...oneBotOptions,
+            signal: abortController.signal,
+          });
           const sendMs = Date.now() - sendStarted;
           const result = {
             ok: true,
@@ -361,6 +380,10 @@ export function createApp({
             sendJson(res, 200, { result });
           }
         } catch (error) {
+          if (abortController.signal.aborted) {
+            logger.info?.("[send] cancelled: client closed the connection");
+            return;
+          }
           logger.error?.(`[send] failed code=${error?.code ?? "UNKNOWN"}: ${error?.message ?? error}`);
           if (streaming) {
             writeNdjson(res, { type: "error", error: publicError(error) });
@@ -369,11 +392,11 @@ export function createApp({
             throw error;
           }
         } finally {
+          res.off("close", onResponseClose);
           release();
         }
         return;
       }
-
       if (pathname.startsWith("/api/")) {
         sendJson(res, 404, { error: { code: "NOT_FOUND", message: "接口不存在" } });
         return;

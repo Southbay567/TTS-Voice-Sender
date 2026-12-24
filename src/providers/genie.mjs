@@ -62,7 +62,7 @@ function parseLastJsonLine(stdout) {
   return null;
 }
 
-export async function synthesizeGenie({ config, text, spawnImpl = spawn, timeoutMs }) {
+export async function synthesizeGenie({ config, text, spawnImpl = spawn, timeoutMs, signal }) {
   const python = String(config.pythonPath ?? "").trim() || "python";
   const characterName = requireConfigValue(config, "characterName", " Genie TTS 角色名称");
   const language = String(config.language ?? "").trim() || "Japanese";
@@ -97,6 +97,7 @@ export async function synthesizeGenie({ config, text, spawnImpl = spawn, timeout
       let settled = false;
       const cleanup = () => {
         clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
         try {
           fs.rmSync(outPath, { force: true });
         } catch {
@@ -110,7 +111,14 @@ export async function synthesizeGenie({ config, text, spawnImpl = spawn, timeout
         if (error) reject(error);
         else resolve(result);
       };
-
+      const onAbort = () => {
+        try {
+          child.kill?.();
+        } catch {
+          // 忽略结束进程失败。
+        }
+        finish(new AppError("Genie TTS 合成已取消", { status: 499, code: "TTS_ABORTED" }));
+      };
       const timer = setTimeout(() => {
         try {
           child.kill?.();
@@ -124,6 +132,12 @@ export async function synthesizeGenie({ config, text, spawnImpl = spawn, timeout
           }),
         );
       }, limitMs);
+
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
+      signal?.addEventListener("abort", onAbort, { once: true });
 
       child.stdout?.on("data", (chunk) => {
         stdout += chunk.toString();

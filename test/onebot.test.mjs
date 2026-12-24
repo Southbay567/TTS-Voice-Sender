@@ -8,6 +8,7 @@ import {
   getUserInfo,
   testOneBotConnection,
 } from "../src/onebot.mjs";
+import { AppError } from "../src/errors.mjs";
 
 const httpOneBot = {
   transport: "http",
@@ -230,3 +231,62 @@ test("正向 WebSocket 使用 access_token 查询参数并通过 echo 匹配响�
   assert.equal(result.messageId, 321);
 });
 
+test("取消信号会中止 OneBot HTTP 请求", async () => {
+  const controller = new AbortController();
+  let capturedSignal;
+  const pending = callOneBot(httpOneBot, "send_group_msg", {}, {
+    signal: controller.signal,
+    fetchImpl: (url, options) => {
+      capturedSignal = options.signal;
+      return new Promise((resolve, reject) => {
+        options.signal.addEventListener("abort", () => {
+          const error = new Error("aborted");
+          error.name = "AbortError";
+          reject(error);
+        });
+      });
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.ok(capturedSignal);
+  controller.abort();
+  await assert.rejects(pending, (error) => error instanceof AppError && error.code === "ONEBOT_ABORTED");
+  assert.equal(capturedSignal.aborted, true);
+});
+
+test("取消信号会关闭进行中的 OneBot WebSocket 请求", async () => {
+  class HangingWebSocket {
+    static last;
+    constructor(url) {
+      this.url = url;
+      this.listeners = new Map();
+      this.closed = false;
+      HangingWebSocket.last = this;
+    }
+    addEventListener(type, handler) {
+      const list = this.listeners.get(type) ?? [];
+      list.push(handler);
+      this.listeners.set(type, list);
+    }
+    emit(type, event) {
+      for (const handler of this.listeners.get(type) ?? []) handler(event);
+    }
+    send() {}
+    close() {
+      this.closed = true;
+      this.emit("close", { code: 1000 });
+    }
+  }
+
+  const controller = new AbortController();
+  const pending = callOneBot(
+    { ...httpOneBot, transport: "ws" },
+    "send_group_msg",
+    {},
+    { WebSocketImpl: HangingWebSocket, signal: controller.signal },
+  );
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  controller.abort();
+  await assert.rejects(pending, (error) => error instanceof AppError && error.code === "ONEBOT_ABORTED");
+  assert.equal(HangingWebSocket.last.closed, true);
+});

@@ -268,6 +268,47 @@ test("群聊和私聊目标会记录历史会话并按最近使用排序", () =>
   const legacy = mergeConfig(defaultConfig(), { onebot: { targetId: "55", targetName: "旧目标" } });
   assert.deepEqual(legacy.onebot.targetHistory.group, [{ targetId: "55", targetName: "旧目标" }]);
   assert.deepEqual(legacy.onebot.targetHistory.user, []);
+
+  // 模拟重启：用 defaultConfig() 作为基础重新合并已保存的配置，历史记录不能丢失
+  const reloaded = mergeConfig(defaultConfig(), JSON.parse(JSON.stringify(cfg)));
+  assert.deepEqual(
+    reloaded.onebot.targetHistory.group.map((item) => item.targetId),
+    cfg.onebot.targetHistory.group.map((item) => item.targetId),
+  );
+  assert.deepEqual(reloaded.onebot.targetHistory.user, [{ targetId: "222", targetName: "好友一" }]);
+});
+
+test("重启后从配置文件重新加载不会丢失群聊 / 私聊历史", () => {
+  const { dir, file } = tempConfigPath();
+  try {
+    const store = new ConfigStore(file);
+    store.load();
+    store.savePatch({ onebot: { targetType: "group", targetId: "111", targetName: "群一" } });
+    store.savePatch({ onebot: { targetType: "group", targetId: "333", targetName: "群二" } });
+    store.savePatch({ onebot: { targetType: "user", targetId: "222", targetName: "好友一" } });
+
+    const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.deepEqual(saved.onebot.targetHistory.group.map((item) => item.targetId), ["333", "111"]);
+    assert.deepEqual(saved.onebot.targetHistory.user.map((item) => item.targetId), ["222"]);
+
+    const restarted = new ConfigStore(file);
+    restarted.load();
+    const view = publicConfig(restarted.get());
+    assert.equal(view.onebot.targetType, "user");
+    assert.equal(view.onebot.targetId, "222");
+    assert.deepEqual(view.onebot.targetHistory.group.map((item) => item.targetId), ["333", "111"]);
+    assert.deepEqual(view.onebot.targetHistory.user.map((item) => item.targetId), ["222"]);
+
+    // 重启后继续切换群聊：旧历史仍保留并按最近使用排序
+    restarted.savePatch({ onebot: { targetType: "group", targetId: "111", targetName: "群一" } });
+    assert.deepEqual(
+      publicConfig(restarted.get()).onebot.targetHistory.group.map((item) => item.targetId),
+      ["111", "333"],
+    );
+    assert.deepEqual(publicConfig(restarted.get()).onebot.targetHistory.user.map((item) => item.targetId), ["222"]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("语音、OneBot、目标三个分区可以分别保存", () => {
