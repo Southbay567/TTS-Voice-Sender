@@ -189,7 +189,7 @@ function normalizeProviderConfig(entry, current, patch) {
   return base;
 }
 
-export function mergeConfig(current, patch) {
+export function mergeConfig(current, patch, { recordTargetHistory = true } = {}) {
   if (!isObject(patch)) {
     throw new AppError("配置内容格式不正确", { status: 400, code: "INVALID_CONFIG" });
   }
@@ -294,6 +294,32 @@ export function mergeConfig(current, patch) {
     base.onebot.targetHistory = baseHistory;
   }
 
+  if (Object.hasOwn(onebotPatch, "targetHistoryDelete")) {
+    const removal = onebotPatch.targetHistoryDelete;
+    if (!isObject(removal)) {
+      throw new AppError("删除历史记录的参数格式不正确", { status: 400, code: "INVALID_CONFIG" });
+    }
+    const type = String(removal.type ?? "");
+    if (!["group", "user"].includes(type)) {
+      throw new AppError("历史记录类型只能是群聊或私聊", { status: 400, code: "INVALID_CONFIG" });
+    }
+    const targetId = normalizeTargetId(removal.targetId);
+    if (!targetId) {
+      throw new AppError("要删除的历史记录 ID 不能为空", { status: 400, code: "INVALID_CONFIG" });
+    }
+    base.onebot.targetHistory[type] = base.onebot.targetHistory[type].filter((item) => item.targetId !== targetId);
+  }
+  if (Object.hasOwn(onebotPatch, "targetHistoryClear")) {
+    const scope = onebotPatch.targetHistoryClear;
+    if (scope === "all" || scope === true) {
+      base.onebot.targetHistory = { group: [], user: [] };
+    } else if (scope === "group" || scope === "user") {
+      base.onebot.targetHistory[scope] = [];
+    } else {
+      throw new AppError("清空历史记录的参数不正确", { status: 400, code: "INVALID_CONFIG" });
+    }
+  }
+
   const applyTargetPatch = (type, patch) => {
     if (!isObject(patch)) return;
     const target = base.onebot.targets[type];
@@ -345,7 +371,13 @@ export function mergeConfig(current, patch) {
   base.onebot.targetName = base.onebot.targets[base.onebot.targetType].targetName;
 
   // 记录最近保存/切换过的会话，按最近使用排序（相同 ID 去重并移到最前）。
-  if (base.onebot.targetId) {
+  // 只有补丁确实涉及发送目标时才记录：保存 TTS / OneBot 设置或删除历史记录时，不会把刚删掉的当前目标又加回来。
+  const touchesTarget =
+    Object.hasOwn(onebotPatch, "targetType") ||
+    Object.hasOwn(onebotPatch, "targets") ||
+    Object.hasOwn(onebotPatch, "targetId") ||
+    Object.hasOwn(onebotPatch, "targetName");
+  if (recordTargetHistory && touchesTarget && base.onebot.targetId) {
     const type = base.onebot.targetType;
     const rest = base.onebot.targetHistory[type].filter((item) => item.targetId !== base.onebot.targetId);
     rest.unshift({ targetId: base.onebot.targetId, targetName: base.onebot.targetName || "" });
@@ -442,7 +474,10 @@ export class ConfigStore {
     }
     try {
       const parsed = JSON.parse(fs.readFileSync(this.filePath, "utf8"));
-      this.config = mergeConfig(defaultConfig(), parsed);
+      // 配置文件里已经保存了 targetHistory 时直接以它为准，不再把当前目标自动塞回历史，
+      // 这样用户手动删掉当前目标的历史记录后，重启也不会又冒出来。
+      const hasSavedTargetHistory = isObject(parsed?.onebot?.targetHistory);
+      this.config = mergeConfig(defaultConfig(), parsed, { recordTargetHistory: !hasSavedTargetHistory });
       return this.get();
     } catch (error) {
       if (error instanceof AppError) throw error;

@@ -560,6 +560,42 @@ h3 {
   box-shadow: 0 16px 40px rgba(28, 40, 76, 0.18);
 }
 
+.history-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--line);
+}
+
+.history-menu-heading {
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 760;
+}
+
+.history-menu-clear,
+.target-history-clear {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.history-menu-clear:hover,
+.target-history-clear:hover {
+  border-color: #ffc9c9;
+  background: #fff4f4;
+  color: var(--danger);
+}
+
 .history-menu-group {
   display: flex;
   flex-direction: column;
@@ -593,6 +629,41 @@ h3 {
   text-align: left;
   cursor: pointer;
   transition: border-color 140ms ease, background 140ms ease;
+}
+
+.history-menu-entry {
+  position: relative;
+}
+
+.history-menu-entry .history-menu-item {
+  padding-right: 28px;
+}
+
+.history-remove-btn,
+.history-chip-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted-light);
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.history-remove-btn:hover,
+.history-chip-remove:hover {
+  background: #ffe1dc;
+  color: var(--danger);
 }
 
 .history-menu-item:hover {
@@ -644,11 +715,36 @@ h3 {
   border-top: 1px dashed var(--line-strong);
 }
 
+.target-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .target-history-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   margin-top: 7px;
+}
+
+.history-chip-wrap {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+}
+
+.history-chip-wrap .history-chip {
+  padding-right: 24px;
+}
+
+.history-chip-remove {
+  top: 3px;
+  right: 3px;
+  width: 16px;
+  height: 16px;
+  font-size: 12px;
 }
 
 .history-chip {

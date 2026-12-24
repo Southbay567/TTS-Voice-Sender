@@ -84,6 +84,10 @@
             <button class="target-edit" id="target-edit-btn" type="button" title="修改发送目标">修改</button>
           </div>
           <div class="target-history-menu" id="target-history-menu" hidden>
+            <div class="history-menu-head">
+              <span class="history-menu-heading">历史记录</span>
+              <button class="history-menu-clear" id="target-history-clear-btn" type="button" title="一键删除全部历史记录">一键删除</button>
+            </div>
             <div class="history-menu-group" id="history-menu-group-column" hidden>
               <span class="history-menu-title">群聊</span>
               <div class="history-menu-list" id="history-menu-group-list"></div>
@@ -435,7 +439,10 @@
             </div>
 
             <div class="target-history-block" id="target-history-block" hidden>
-              <span class="field-label">历史会话 <small>（点击快速填入，无需重新搜索）</small></span>
+              <div class="target-history-head">
+                <span class="field-label">历史会话 <small>（点击快速填入，无需重新搜索）</small></span>
+                <button class="target-history-clear" id="target-history-clear-chips-btn" type="button" title="一键删除当前类型的全部历史记录">一键删除</button>
+              </div>
               <div class="target-history-chips" id="target-history-chips"></div>
             </div>
 

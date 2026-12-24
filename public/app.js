@@ -18,6 +18,7 @@ const els = {
   targetEditBtn: $("target-edit-btn"),
   targetHistoryBtn: $("target-history-btn"),
   targetHistoryMenu: $("target-history-menu"),
+  targetHistoryClearBtn: $("target-history-clear-btn"),
   historyMenuGroupColumn: $("history-menu-group-column"),
   historyMenuUserColumn: $("history-menu-user-column"),
   historyMenuGroupList: $("history-menu-group-list"),
@@ -107,6 +108,7 @@ const els = {
   targetSaveStatus: $("target-save-status"),
   targetHistoryBlock: $("target-history-block"),
   targetHistoryChips: $("target-history-chips"),
+  targetHistoryClearChipsBtn: $("target-history-clear-chips-btn"),
   transportHttp: $("transport-http"),
   transportWs: $("transport-ws"),
   httpUrlField: $("http-url-field"),
@@ -754,11 +756,14 @@ function renderTargetHistoryMenu() {
     const current = type === currentType && item.targetId === currentId;
     const label = historyItemLabel(item, type);
     return (
+      `<div class="history-menu-entry">` +
       `<button type="button" class="history-menu-item${current ? " is-current" : ""}" data-history-type="${escapeAttr(type)}" data-history-id="${escapeAttr(item.targetId)}" data-history-name="${escapeAttr(item.targetName || "")}" title="${escapeAttr(`${label}（${item.targetId}）`)}">` +
       `<span class="history-menu-item-name">${escapeHtml(label)}</span>` +
       `<span class="history-menu-item-id">${type === "group" ? "群" : "QQ"} ${escapeHtml(item.targetId)}</span>` +
       `${current ? '<span class="history-menu-item-current">当前</span>' : ""}` +
-      `</button>`
+      `</button>` +
+      `<button type="button" class="history-remove-btn" data-history-remove-type="${escapeAttr(type)}" data-history-remove-id="${escapeAttr(item.targetId)}" title="删除这条历史记录" aria-label="删除历史记录：${escapeAttr(label)}">×</button>` +
+      `</div>`
     );
   };
   els.historyMenuGroupColumn.hidden = group.length === 0;
@@ -767,7 +772,6 @@ function renderTargetHistoryMenu() {
   els.historyMenuUserList.innerHTML = user.map((item) => renderItem(item, "user")).join("");
   els.historyMenuEmpty.hidden = hasAny;
 }
-
 function closeTargetHistoryMenu() {
   if (!els.targetHistoryMenu) return;
   els.targetHistoryMenu.hidden = true;
@@ -822,11 +826,71 @@ async function handleTargetHistoryMenuClick(event) {
   await switchToHistoryTarget(type, targetId, targetName);
 }
 
+function applyTargetHistoryFromConfig(config) {
+  if (!state.config || !config?.onebot) return;
+  state.config.onebot.targetHistory = config.onebot.targetHistory ?? { group: [], user: [] };
+  renderTargetHistoryMenu();
+  renderTargetHistory();
+  updateTargetHistoryHighlight();
+}
+
+async function deleteTargetHistoryEntry(type, targetId, targetName = "") {
+  if (!state.config || !targetId) return;
+  const label = targetName || (type === "user" ? `QQ ${targetId}` : `群 ${targetId}`);
+  try {
+    const data = await apiJson("/api/config", {
+      method: "PUT",
+      body: JSON.stringify({ onebot: { targetHistoryDelete: { type, targetId } } }),
+    });
+    applyTargetHistoryFromConfig(data.config);
+    showToast(`已删除历史${targetTypeLabel(type)}：${label}`);
+  } catch (error) {
+    showToast(error.message || "删除历史记录失败");
+  }
+}
+
+async function clearTargetHistory(scope) {
+  if (!state.config) return;
+  const type = scope === "group" || scope === "user" ? scope : null;
+  try {
+    const data = await apiJson("/api/config", {
+      method: "PUT",
+      body: JSON.stringify({ onebot: { targetHistoryClear: type ?? "all" } }),
+    });
+    applyTargetHistoryFromConfig(data.config);
+    showToast(type ? `已一键删除全部${targetTypeLabel(type)}历史` : "已一键删除全部历史记录");
+  } catch (error) {
+    showToast(error.message || "清空历史记录失败");
+  }
+}
+
+function handleTargetHistoryRemoveClick(event) {
+  const button = event.target instanceof HTMLElement ? event.target.closest("[data-history-remove-id]") : null;
+  if (!button) return;
+  const type = button.dataset.historyRemoveType === "user" ? "user" : "group";
+  const targetId = String(button.dataset.historyRemoveId ?? "");
+  if (!targetId) return;
+  const item = targetHistoryFor(type).find((entry) => entry.targetId === targetId);
+  void deleteTargetHistoryEntry(type, targetId, item?.targetName || "");
+}
+
+function handleTargetHistoryChipRemoveClick(event) {
+  const button = event.target instanceof HTMLElement ? event.target.closest("[data-history-chip-remove-id]") : null;
+  if (!button) return;
+  const type = state.activeTargetType === "user" ? "user" : "group";
+  const targetId = String(button.dataset.historyChipRemoveId ?? "");
+  if (!targetId) return;
+  const item = targetHistoryFor(type).find((entry) => entry.targetId === targetId);
+  void deleteTargetHistoryEntry(type, targetId, item?.targetName || "");
+}
 function renderTargetHistory() {
   if (!els.targetHistoryBlock || !els.targetHistoryChips) return;
   const type = state.activeTargetType === "user" ? "user" : "group";
   const history = targetHistoryFor(type);
   els.targetHistoryBlock.hidden = history.length === 0;
+  if (els.targetHistoryClearChipsBtn) {
+    els.targetHistoryClearChipsBtn.title = `一键删除全部${targetTypeLabel(type)}历史记录`;
+  }
   if (history.length === 0) {
     els.targetHistoryChips.replaceChildren();
     return;
@@ -837,11 +901,15 @@ function renderTargetHistory() {
       const label = historyItemLabel(item, type);
       const current = item.targetId === currentId;
       const title = item.targetName ? `${item.targetName}（${item.targetId}）` : `${type === "group" ? "群" : "QQ"} ${item.targetId}`;
-      return `<button type="button" class="history-chip${current ? " is-current" : ""}" data-history-id="${escapeAttr(item.targetId)}" title="点击填入：${escapeAttr(title)}">${escapeHtml(label)}（${escapeHtml(item.targetId)}）</button>`;
+      return (
+        `<span class="history-chip-wrap">` +
+        `<button type="button" class="history-chip${current ? " is-current" : ""}" data-history-id="${escapeAttr(item.targetId)}" title="点击填入：${escapeAttr(title)}">${escapeHtml(label)}（${escapeHtml(item.targetId)}）</button>` +
+        `<button type="button" class="history-chip-remove" data-history-chip-remove-id="${escapeAttr(item.targetId)}" title="删除这条历史记录" aria-label="删除历史记录：${escapeAttr(label)}">×</button>` +
+        `</span>`
+      );
     })
     .join("");
 }
-
 function updateTargetHistoryHighlight() {
   if (!els.targetHistoryChips) return;
   const type = state.activeTargetType === "user" ? "user" : "group";
@@ -2569,14 +2637,18 @@ function bindEvents() {
   els.quickTargetTypeBtn.addEventListener("click", handleQuickTargetSwitch);
   els.targetHistoryBtn.addEventListener("click", handleTargetHistoryButtonClick);
   els.targetHistoryMenu.addEventListener("click", handleTargetHistoryMenuClick);
+  els.targetHistoryMenu.addEventListener("click", handleTargetHistoryRemoveClick);
+  els.targetHistoryClearBtn?.addEventListener("click", () => void clearTargetHistory("all"));
   els.targetHistoryChips.addEventListener("click", handleTargetHistoryChipClick);
+  els.targetHistoryChips.addEventListener("click", handleTargetHistoryChipRemoveClick);
+  els.targetHistoryClearChipsBtn?.addEventListener("click", () => void clearTargetHistory(state.activeTargetType));
   els.queueRetryBtn.addEventListener("click", handleQueueRetry);
   els.queueSkipBtn.addEventListener("click", handleQueueSkip);
   els.queuePauseBtn.addEventListener("click", handleQueuePauseClick);
   els.queueResumeBtn.addEventListener("click", handleQueueResume);
   els.queueClearBtn.addEventListener("click", handleQueueClear);
   els.queueList.addEventListener("click", handleQueueItemPause);
-els.queueList.addEventListener("click", handleQueueItemRemove);
+  els.queueList.addEventListener("click", handleQueueItemRemove);
   els.settingsClose.addEventListener("click", handleCancelAndClose);
   els.saveCloseSettings.addEventListener("click", handleSaveAndClose);
   els.cancelCloseSettings.addEventListener("click", handleCancelAndClose);

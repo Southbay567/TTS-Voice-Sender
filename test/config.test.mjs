@@ -463,3 +463,59 @@ test("自定义 TTS 配置：未填写请求地址或模板时提示缺失，非
     (error) => error instanceof AppError && error.code === "INVALID_CONFIG",
   );
 });
+
+test("历史记录支持单条删除与一键清空，删除当前目标后不会自动加回", () => {
+  const { dir, file } = tempConfigPath();
+  try {
+    const store = new ConfigStore(file);
+    store.load();
+    store.savePatch({ onebot: { targetType: "group", targetId: "111", targetName: "群一" } });
+    store.savePatch({ onebot: { targetType: "group", targetId: "333", targetName: "群二" } });
+    store.savePatch({ onebot: { targetType: "user", targetId: "222", targetName: "好友一" } });
+    store.savePatch({ onebot: { targetType: "group", targetId: "333", targetName: "群二" } });
+    assert.deepEqual(store.get().onebot.targetHistory.group.map((item) => item.targetId), ["333", "111"]);
+    assert.deepEqual(store.get().onebot.targetHistory.user.map((item) => item.targetId), ["222"]);
+
+    // 删除非当前群聊
+    store.savePatch({ onebot: { targetHistoryDelete: { type: "group", targetId: "111" } } });
+    assert.deepEqual(store.get().onebot.targetHistory.group.map((item) => item.targetId), ["333"]);
+
+    // 删除当前群聊的历史记录：当前目标仍保留，但历史列表里不再自动加回
+    store.savePatch({ onebot: { targetHistoryDelete: { type: "group", targetId: "333" } } });
+    assert.equal(store.get().onebot.targetId, "333");
+    assert.equal(store.get().onebot.targetName, "群二");
+    assert.deepEqual(store.get().onebot.targetHistory.group, []);
+
+    // 保存其他分区（TTS / OneBot 连接设置）不会把已删除的当前目标加回历史
+    store.savePatch({ tts: { provider: "fishaudio", providers: { fishaudio: { model: "s3-pro" } } } });
+    store.savePatch({ onebot: { httpUrl: "http://127.0.0.1:3001" } });
+    assert.deepEqual(store.get().onebot.targetHistory.group, []);
+
+    // 重启后依然保持删除状态
+    const restarted = new ConfigStore(file);
+    restarted.load();
+    assert.deepEqual(restarted.get().onebot.targetHistory.group, []);
+    assert.deepEqual(restarted.get().onebot.targetHistory.user.map((item) => item.targetId), ["222"]);
+
+    // 一键清空指定类型 / 全部类型
+    restarted.savePatch({ onebot: { targetHistoryClear: "user" } });
+    assert.deepEqual(restarted.get().onebot.targetHistory, { group: [], user: [] });
+    restarted.savePatch({ onebot: { targetType: "group", targetId: "444", targetName: "群四" } });
+    restarted.savePatch({ onebot: { targetType: "user", targetId: "555", targetName: "好友五" } });
+    restarted.savePatch({ onebot: { targetHistoryClear: "all" } });
+    assert.deepEqual(restarted.get().onebot.targetHistory, { group: [], user: [] });
+    assert.equal(restarted.get().onebot.targetId, "555");
+
+    // 非法参数会被拒绝
+    assert.throws(
+      () => mergeConfig(defaultConfig(), { onebot: { targetHistoryDelete: { type: "group", targetId: "abc" } } }),
+      (error) => error instanceof AppError && error.code === "INVALID_CONFIG",
+    );
+    assert.throws(
+      () => mergeConfig(defaultConfig(), { onebot: { targetHistoryClear: "nope" } }),
+      (error) => error instanceof AppError && error.code === "INVALID_CONFIG",
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
