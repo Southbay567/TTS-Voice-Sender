@@ -8,6 +8,7 @@ import { synthesizeSpeech, prepareText, describeProvider } from "./src/tts.mjs";
 import { getProvider, publicProviderCatalog } from "./src/providers/catalog.mjs";
 import { testOneBotConnection, getGroupList, getFriendList, getUserInfo, sendVoiceViaOneBot } from "./src/onebot.mjs";
 import { AppError, publicError } from "./src/errors.mjs";
+import { createUpdateService } from "./src/update.mjs";
 
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PUBLIC_DIR = path.join(MODULE_DIR, "public");
@@ -183,6 +184,8 @@ export function createApp({
   configPath = DEFAULT_CONFIG_PATH,
   publicDir = DEFAULT_PUBLIC_DIR,
   fetchImpl = globalThis.fetch,
+  updateFetchImpl = fetchImpl,
+  updateStoragePath = path.join(path.dirname(configPath), "update-method.json"),
   WebSocketImpl = globalThis.WebSocket,
   logger = console,
 } = {}) {
@@ -193,6 +196,12 @@ export function createApp({
 
   const oneBotOptions = { fetchImpl, WebSocketImpl };
   const ttsOptions = { fetchImpl };
+  const updateService = createUpdateService({
+    currentVersion: APP_VERSION,
+    fetchImpl: updateFetchImpl,
+    storagePath: updateStoragePath,
+    logger,
+  });
 
   const server = http.createServer(async (req, res) => {
     let pathname = "/";
@@ -222,6 +231,14 @@ export function createApp({
         const patch = await readJsonBody(req);
         const saved = store.savePatch(patch);
         sendJson(res, 200, { config: publicConfig(saved) });
+        return;
+      }
+
+      if (pathname === "/api/update/check" && req.method === "GET") {
+        // 检查 GitHub Release 是否有新版本；多种直连 / 代理 / 镜像 / 加速方式自动回退。
+        const force = new URL(req.url ?? "/", "http://127.0.0.1").searchParams.get("force") === "1";
+        const result = await updateService.check({ force });
+        sendJson(res, 200, result);
         return;
       }
 

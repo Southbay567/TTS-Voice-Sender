@@ -604,3 +604,63 @@ test("试听复用：/api/send 携带试听音频时跳过 TTS，直接发送到
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test("自动更新接口：返回是否有新版本并缓存检测结果", async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "tts-sender-update-"));
+  const configPath = path.join(tempDir, "config.json");
+  let updateRequests = 0;
+  let latest = "9.9.9";
+  const app = createApp({
+    configPath,
+    logger: { info() {}, error() {} },
+    updateFetchImpl: async (url) => {
+      updateRequests += 1;
+      if (url === "https://api.github.com/repos/Southbay567/tts-voice-sender/releases/latest") {
+        return new Response(
+          JSON.stringify({
+            tag_name: `v${latest}`,
+            name: `TTS Voice Sender v${latest}`,
+            html_url: `https://github.com/Southbay567/tts-voice-sender/releases/tag/v${latest}`,
+            published_at: "2026-12-25T00:00:00Z",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      throw new TypeError("blocked");
+    },
+  });
+  const appUrl = await listen(app.server);
+  try {
+    let response = await fetch(`${appUrl}/api/update/check`);
+    assert.equal(response.status, 200);
+    let data = await response.json();
+    assert.equal(data.ok, true);
+    assert.equal(data.updateAvailable, true);
+    assert.equal(
+      data.currentVersion,
+      JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version,
+    );
+    assert.equal(data.latestVersion, "9.9.9");
+    assert.equal(data.releaseUrl, "https://github.com/Southbay567/tts-voice-sender/releases/tag/v9.9.9");
+    const callsAfterFirst = updateRequests;
+    assert.ok(callsAfterFirst >= 1);
+    // 成功的获取方式会被保存为常用方式
+    assert.equal(JSON.parse(fs.readFileSync(path.join(tempDir, "update-method.json"), "utf8")).method, "github-api");
+
+    // 缓存期内不再真正发起检测
+    response = await fetch(`${appUrl}/api/update/check`);
+    data = await response.json();
+    assert.equal(data.latestVersion, "9.9.9");
+    assert.equal(updateRequests, callsAfterFirst);
+
+    // force=1 强制重新检测
+    latest = "9.9.10";
+    response = await fetch(`${appUrl}/api/update/check?force=1`);
+    data = await response.json();
+    assert.equal(data.latestVersion, "9.9.10");
+    assert.ok(updateRequests > callsAfterFirst);
+  } finally {
+    await close(app.server);
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

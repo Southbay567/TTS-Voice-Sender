@@ -26,6 +26,7 @@ OneBot 协议端由你自己运行，本项目不打包、不安装、不修改�
 - 每次合成自动在语音开头加入固定的 **0.5 秒**前导延迟：WAV 直接写入精确静音；FishAudio 的 MP3 / OPUS 使用停顿标签。
 - OneBot v11 连接：支持 **HTTP API** 和 **正向 WebSocket**；可从 OneBot 读取群列表、私聊好友列表并关键词搜索。
 - 「仅试听」：只调用所选语音服务，在本机播放，不发送到 QQ。试听后再点「确认并发送语音」时，如果输入文字没有改变，会直接复用刚试听的音频发送，不再重复请求 TTS 合成；修改文字后才会重新合成。关闭试听播放器不影响复用；重新试听或保存设置会刷新 / 清除缓存（发送后试听缓存即用掉）。
+- **自动检查更新**：打开页面、切回标签页以及之后每 10 分钟会在后台请求 GitHub Releases 最新版本；如果比当前版本新，右上角显示蓝色「更新↑」，点击前往对应 Release 下载页；没有更新时隐藏。直连失败会自动依次尝试系统 / 环境 HTTP 代理、常见本机代理端口（7890 / 7897 / 10809 / 1087）、GitHub 加速地址与 jsDelivr 等镜像仓库；成功后会把该方式保存为常用方式（`data/update-method.json`，不含代理账号密码），下次优先使用，若常用方式失效再从头尝试全部方式并更新保存。
 - 密钥只保存在本机 `data/config.json`，网页服务默认只监听 `127.0.0.1`。
 
 ## 支持的语音服务
@@ -220,6 +221,7 @@ npm start
 | `TTS_SENDER_CONFIG` | `data/config.json` | 自定义配置文件路径 |
 | `FISH_SENDER_CONFIG` | 空 | 旧版环境变量名，仍作为 `TTS_SENDER_CONFIG` 的后备兼容 |
 | `ALLOW_REMOTE` | 空 | 如确需监听非本机地址，同时设置 `ALLOW_REMOTE=1`（不推荐，界面没有登录鉴权） |
+| `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` | 空 | 可选：自动更新检查优先使用的 HTTP / HTTPS 代理（SOCKS 不支持）；也会自动读取系统代理并探测常见本机代理端口 |
 
 ## 数据与安全
 
@@ -227,6 +229,7 @@ npm start
 - 里面会以明文保存各语音服务的 API Key、OneBot Access Token 等本机配置，请不要把该文件发给别人或提交到 Git。
 - 从旧版（仅 Fish Audio）升级时，旧配置里的 `fish` 字段会在读取时自动迁移为 `tts.providers.fishaudio`，无需手动修改；下次保存后会写入新结构。
 - 页面服务只监听 `127.0.0.1`，不会把密钥发送到前端；设置接口返回的只是「是否已保存」状态。
+- 自动更新检查只会向 GitHub / 代理 / 加速地址 / 镜像 CDN 请求公开版本信息，不上传任何本地配置或密钥；常用获取方式保存在 `data/update-method.json`（只含方式标识，不含代理账号密码）。
 - 本项目不会保存发送历史，也不会把输入文字写入日志；日志只记录目标、服务商、字数、音频大小和耗时。
 - 要重置全部配置：停止程序后删除 `data/config.json`。
 
@@ -275,6 +278,7 @@ node scripts/build-release.mjs --node-exe "C:\path\to\node.exe"
 - OneBot HTTP 调用、Bearer Token 回退、WebSocket 调用
 - `record` 语音段与 `base64://` 音频数据（默认 WAV）编码
 - 从保存配置到测试连接、试听、发送、切换服务商的端到端链路（含试听音频复用直接发送）
+- 自动更新：版本比较、直连 / 代理 / 镜像 / 加速地址回退、常用方式持久化与失效回退、缓存与并发去重
 
 ## 目录结构
 
@@ -311,6 +315,7 @@ tts-voice-sender/
 │  │  └─ custom.mjs      自定义 TTS（通用 HTTP 模板）
 │  ├─ wav.mjs            WAV 前导静音与 PCM 封装
 │  ├─ onebot.mjs         OneBot HTTP / WebSocket 客户端
+│  ├─ update.mjs         自动更新检测（GitHub API / 代理 / 镜像 / 加速回退 + 常用方式）
 │  └─ errors.mjs         统一错误结构
 ├─ test/                 Node 内置测试
 ├─ scripts/
@@ -326,7 +331,7 @@ tts-voice-sender/
 ├─ SECURITY.md           安全说明
 ├─ LICENSE               MIT 许可证
 ├─ README.md             使用说明
-└─ data/config.json      首次保存后生成（整个 data/ 已忽略）
+└─ data/                 首次保存后生成（整个 data/ 已忽略；config.json 保存配置，update-method.json 记录常用更新获取方式）
 ```
 
 ## 已知边界
@@ -337,6 +342,7 @@ tts-voice-sender/
 - 单次文本最多 100 个字符；默认提供商为 FishAudio，默认输出 WAV。
 - 仅支持 OneBot v11 的 HTTP 与正向 WebSocket，不支持反向 WebSocket 服务端模式。
 - 代理仅支持 HTTP / HTTPS，不支持 SOCKS4 / SOCKS5；使用 Clash 等工具时请填写 HTTP 代理端口。
+- 自动更新目前只负责检测新版本并在右上角提示（点击打开 Release 下载页），不会静默替换正在运行的程序文件；所有获取方式都失败时不显示提示，失败缓存 1 分钟后再次检查会自动重试。
 - WAV 的前导静音是精确音频静音；FishAudio 的 MP3 / OPUS 依赖停顿标签；Edge TTS 固定输出 MP3，不写入静音；其他服务的 MP3 / OPUS 输出直接返回。
 - 火山引擎使用 V1 HTTP 非流式接口，不支持豆包语音合成模型 2.0 音色。
 - Genie TTS 需要本机 Python 环境与 `genie_tts` 包；GSV / GSVI 需要自行运行对应的本地服务。

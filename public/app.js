@@ -131,6 +131,7 @@ const els = {
   onebotTargetName: $("onebot-target-name"),
   toast: $("toast"),
   appVersion: $("app-version"),
+  updateLink: $("update-link"),
 };
 
 const DEFAULT_SEND_LABEL = "确认并发送语音";
@@ -1025,6 +1026,43 @@ function showToast(message) {
   state.toastTimer = setTimeout(() => {
     els.toast.hidden = true;
   }, 2600);
+}
+
+const UPDATE_CHECK_INTERVAL_MS = 10 * 60 * 1000;
+const UPDATE_RELEASE_PREFIX = "https://github.com/Southbay567/tts-voice-sender/releases/";
+
+function hideUpdateLink() {
+  if (!els.updateLink) return;
+  els.updateLink.hidden = true;
+}
+
+function applyUpdateInfo(info) {
+  if (!els.updateLink) return;
+  if (!info || info.ok !== true) return;
+  if (!info.updateAvailable) {
+    hideUpdateLink();
+    return;
+  }
+  const version = String(info.latestVersion ?? "").trim();
+  const releaseUrl = String(info.releaseUrl ?? "");
+  if (!version || !releaseUrl.startsWith(UPDATE_RELEASE_PREFIX)) {
+    hideUpdateLink();
+    return;
+  }
+  els.updateLink.href = releaseUrl;
+  els.updateLink.hidden = false;
+  els.updateLink.dataset.version = version;
+  els.updateLink.title = `发现新版本 v${version}（当前 v${info.currentVersion || "?"}），点击前往 GitHub Release 下载`;
+}
+
+async function checkForUpdates() {
+  if (!els.updateLink) return;
+  try {
+    const data = await apiJson("/api/update/check");
+    applyUpdateInfo(data);
+  } catch {
+    // 检测请求本身失败时保持现状：没有显示就继续隐藏，已经显示则继续保留。
+  }
 }
 
 function showFeedback(type, title, message) {
@@ -2730,6 +2768,9 @@ function bindEvents() {
     if (target instanceof Node && els.targetBanner.contains(target)) return;
     closeTargetHistoryMenu();
   });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void checkForUpdates();
+  });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     if (!els.targetHistoryMenu.hidden) closeTargetHistoryMenu();
@@ -2819,6 +2860,10 @@ async function init() {
   } catch (error) {
     showFeedback("error", "初始化失败", error.message || "无法读取本机配置");
   }
+  void checkForUpdates();
+  window.setInterval(() => {
+    if (document.visibilityState !== "hidden") void checkForUpdates();
+  }, UPDATE_CHECK_INTERVAL_MS);
 }
 
 init();

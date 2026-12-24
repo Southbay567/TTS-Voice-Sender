@@ -208,6 +208,38 @@ kbd {
   gap: 8px;
 }
 
+/* 右上角「更新↑」提示（仅检测到 GitHub 有更新版本时显示） */
+.update-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid #b9d2ff;
+  border-radius: 999px;
+  background: #e7f0ff;
+  color: #1d5fe0;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: transform 140ms ease, background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.update-link:hover {
+  border-color: #8eb7ff;
+  background: #d8e8ff;
+  color: #164fcc;
+  text-decoration: none;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.18);
+}
+
+.update-link[hidden] {
+  display: none !important;
+}
+
 .status-pill {
   display: inline-flex;
   align-items: center;
@@ -2390,6 +2422,8 @@ summary:focus-visible {
     width: 100%;
     align-items: flex-start;
     justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 
   .status-pills {
