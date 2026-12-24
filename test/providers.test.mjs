@@ -20,11 +20,11 @@ function jsonResponse(payload, status = 200) {
   });
 }
 
-test("服务目录与适配器一一对应，共 15 家", () => {
-  assert.equal(PROVIDER_CATALOG.length, 15);
+test("服务目录与适配器一一对应，共 16 家", () => {
+  assert.equal(PROVIDER_CATALOG.length, 16);
   assert.deepEqual(
     PROVIDER_CATALOG.map((entry) => entry.id),
-    ["fishaudio", "openai", "stepfun", "deepseek", "mimo", "genie", "edge", "gsv", "gsvi", "bailian", "azure", "minimax", "volcengine", "gemini", "elevenlabs"],
+    ["fishaudio", "openai", "stepfun", "deepseek", "mimo", "genie", "edge", "gsv", "gsvi", "bailian", "azure", "minimax", "volcengine", "gemini", "elevenlabs", "custom"],
   );
   assert.deepEqual(Object.keys(TTS_ADAPTERS).sort(), PROVIDER_CATALOG.map((entry) => entry.id).sort());
   const defaults = defaultProvidersConfig();
@@ -825,5 +825,183 @@ test("通用错误映射：未知服务、鉴权失败与超时", async () => {
         },
       }),
     (error) => error instanceof AppError && error.code === "TTS_UNREACHABLE",
+  );
+});
+
+test("自定义 TTS：默认模板按 OpenAI 兼容格式发送，字符串正确转义并添加 WAV 前导静音", async () => {
+  let captured;
+  const sourceWav = makeWav(Buffer.from([1, 2, 3, 4]));
+  const text = '你好 "世界"\n第二行';
+  const result = await synthesizeSpeech({
+    ttsConfig: makeTts("custom", {
+      baseUrl: "https://thirdparty.example.com/v1/audio/speech",
+      apiKey: "custom-key",
+      model: "my-tts",
+      voice: "xiaoyu",
+      format: "wav",
+      speed: 1.2,
+    }),
+    text,
+    fetchImpl: async (url, options) => {
+      captured = { url, options };
+      return new Response(sourceWav, { status: 200, headers: { "content-type": "audio/wav" } });
+    },
+    random: () => 0,
+  });
+  assert.equal(captured.url, "https://thirdparty.example.com/v1/audio/speech");
+  assert.equal(captured.options.method, "POST");
+  assert.equal(captured.options.headers.Authorization, "Bearer custom-key");
+  assert.equal(captured.options.headers["Content-Type"], "application/json");
+  assert.deepEqual(JSON.parse(captured.options.body), {
+    model: "my-tts",
+    input: text,
+    voice: "xiaoyu",
+    response_format: "wav",
+  });
+  assert.equal(result.provider, "custom");
+  assert.equal(result.format, "wav");
+  assert.equal(result.leadingSilenceApplied, true);
+  assert.equal(getWavData(result.audio).size, 4 + 8000);
+});
+
+test("自定义 TTS：支持自定义请求体模板、鉴权请求头、附加请求头与数值占位符", async () => {
+  let captured;
+  const sourceMp3 = Buffer.from([0xff, 0xfb, 0x90, 0x00]);
+  const template = `{"text":"{{text}}","voice":"{{voice}}","format":"{{format}}","speed":{{speed}},"token":"{{apiKey}}"}`;
+  const result = await synthesizeSpeech({
+    ttsConfig: makeTts("custom", {
+      baseUrl: "https://thirdparty.example.com/tts",
+      apiKey: "sk-custom",
+      authHeader: "X-API-Key",
+      authPrefix: "",
+      headersJson: '{"X-Custom":"value","X-Num":2}',
+      bodyTemplate: template,
+      model: "m1",
+      voice: "v1",
+      format: "mp3",
+      speed: 1.25,
+    }),
+    text: "你好",
+    fetchImpl: async (url, options) => {
+      captured = { url, options };
+      return new Response(sourceMp3, { status: 200, headers: { "content-type": "audio/mpeg" } });
+    },
+    random: () => 0,
+  });
+  assert.equal(captured.url, "https://thirdparty.example.com/tts");
+  assert.equal(captured.options.headers["X-API-Key"], "sk-custom");
+  assert.equal(captured.options.headers["X-Custom"], "value");
+  assert.equal(captured.options.headers["X-Num"], "2");
+  assert.equal(captured.options.headers.Authorization, undefined);
+  assert.equal(captured.options.headers["Content-Type"], "application/json");
+  assert.deepEqual(JSON.parse(captured.options.body), {
+    text: "你好",
+    voice: "v1",
+    format: "mp3",
+    speed: 1.25,
+    token: "sk-custom",
+  });
+  assert.equal(result.format, "mp3");
+  assert.equal(result.leadingSilenceApplied, false);
+  assert.deepEqual([...result.audio], [...sourceMp3]);
+});
+
+test("自定义 TTS：支持从 JSON 响应读取 Base64、Data URL 与音频 URL", async () => {
+  const sourceWav = makeWav(Buffer.from([5, 6, 7, 8]));
+  const base64 = sourceWav.toString("base64");
+  const makeConfig = (overrides = {}) =>
+    makeTts("custom", { baseUrl: "https://thirdparty.example.com/tts", format: "wav", ...overrides });
+
+  let result = await synthesizeSpeech({
+    ttsConfig: makeConfig({ audioPath: "data.audio" }),
+    text: "你好",
+    fetchImpl: async () => jsonResponse({ data: { audio: base64 } }),
+    random: () => 0,
+  });
+  assert.equal(result.format, "wav");
+  assert.equal(result.leadingSilenceApplied, true);
+  assert.equal(getWavData(result.audio).size, 4 + 8000);
+
+  result = await synthesizeSpeech({
+    ttsConfig: makeConfig({ audioPath: "data[0].audio" }),
+    text: "你好",
+    fetchImpl: async () => jsonResponse({ data: [{ audio: `data:audio/wav;base64,${base64}` }] }),
+    random: () => 0,
+  });
+  assert.equal(result.format, "wav");
+  assert.equal(getWavData(result.audio).size, 4 + 8000);
+
+  const calls = [];
+  result = await synthesizeSpeech({
+    ttsConfig: makeConfig({ audioPath: "$.result.url", apiKey: "secret-key" }),
+    text: "hi",
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options });
+      if (calls.length === 1) return jsonResponse({ result: { url: "https://cdn.example.com/audio/1.wav" } });
+      return new Response(sourceWav, { status: 200, headers: { "content-type": "audio/wav" } });
+    },
+    random: () => 0,
+  });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].url, "https://thirdparty.example.com/tts");
+  assert.equal(calls[1].url, "https://cdn.example.com/audio/1.wav");
+  assert.equal(calls[1].options.method, "GET");
+  assert.equal(calls[1].options.headers.Authorization, undefined);
+  assert.equal(result.format, "wav");
+  assert.equal(getWavData(result.audio).size, 4 + 8000);
+
+  result = await synthesizeSpeech({
+    ttsConfig: makeConfig({ audioPath: "data.url" }),
+    text: "hi",
+    fetchImpl: async (url) => {
+      if (url === "https://thirdparty.example.com/tts") return jsonResponse({ data: { url: "/files/voice.wav" } });
+      assert.equal(url, "https://thirdparty.example.com/files/voice.wav");
+      return new Response(sourceWav, { status: 200, headers: { "content-type": "audio/wav" } });
+    },
+    random: () => 0,
+  });
+  assert.equal(getWavData(result.audio).size, 4 + 8000);
+});
+
+test("自定义 TTS：模板 / 请求头 / 响应字段错误会给出明确提示", async () => {
+  const base = { baseUrl: "https://thirdparty.example.com/tts" };
+  await assert.rejects(
+    () => synthesizeSpeech({ ttsConfig: makeTts("custom", { ...base, bodyTemplate: '{"text":"{{unknown}}"}' }), text: "hi" }),
+    (error) => error instanceof AppError && error.code === "TTS_TEMPLATE_INVALID" && /\{\{unknown\}\}/.test(error.message),
+  );
+  await assert.rejects(
+    () => synthesizeSpeech({ ttsConfig: makeTts("custom", { ...base, bodyTemplate: '{"text": {{text}}}' }), text: "hi" }),
+    (error) => error instanceof AppError && error.code === "TTS_TEMPLATE_INVALID" && /JSON/.test(error.message),
+  );
+  await assert.rejects(
+    () => synthesizeSpeech({ ttsConfig: makeTts("custom", { ...base, headersJson: "[1,2]" }), text: "hi" }),
+    (error) => error instanceof AppError && error.code === "TTS_HEADERS_INVALID",
+  );
+  await assert.rejects(
+    () =>
+      synthesizeSpeech({
+        ttsConfig: makeTts("custom", { ...base, audioPath: "data.audio" }),
+        text: "hi",
+        fetchImpl: async () => jsonResponse({ error: { message: "voice not found" } }),
+      }),
+    (error) => error instanceof AppError && error.code === "TTS_INVALID_AUDIO" && /voice not found/.test(error.message),
+  );
+  await assert.rejects(
+    () =>
+      synthesizeSpeech({
+        ttsConfig: makeTts("custom", base),
+        text: "hi",
+        fetchImpl: async () => jsonResponse({ message: "missing audio" }),
+      }),
+    (error) => error instanceof AppError && error.code === "TTS_INVALID_AUDIO" && /missing audio/.test(error.message),
+  );
+  await assert.rejects(
+    () =>
+      synthesizeSpeech({
+        ttsConfig: makeTts("custom", { ...base, audioPath: "data.audio" }),
+        text: "hi",
+        fetchImpl: async () => jsonResponse({ data: { audio: "not base64!" } }),
+      }),
+    (error) => error instanceof AppError && error.code === "TTS_INVALID_AUDIO",
   );
 });

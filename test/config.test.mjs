@@ -12,15 +12,16 @@ function tempConfigPath() {
   return { dir, file: path.join(dir, "config.json") };
 }
 
-test("默认配置包含 15 家语音服务，默认使用 FishAudio 与 WAV", () => {
+test("默认配置包含 16 家语音服务，默认使用 FishAudio 与 WAV", () => {
   const config = defaultConfig();
   assert.equal(config.tts.provider, "fishaudio");
-  assert.equal(Object.keys(config.tts.providers).length, 15);
+  assert.equal(Object.keys(config.tts.providers).length, 16);
   assert.deepEqual(Object.keys(config.tts.providers).sort(), [...providerIds()].sort());
   assert.equal(config.tts.providers.fishaudio.format, "wav");
   assert.equal(config.tts.providers.fishaudio.model, "s3-pro-free");
   assert.equal(config.tts.providers.edge.format, "mp3");
-  assert.equal(PROVIDER_CATALOG.length, 15);
+  assert.equal(config.tts.providers.custom.format, "wav");
+  assert.equal(PROVIDER_CATALOG.length, 16);
 });
 
 test("旧版 fish 配置会自动迁移到 tts.providers.fishaudio", () => {
@@ -352,4 +353,72 @@ test("配置校验会拒绝非法 URL、范围、选项、服务和目标 ID", (
 
   const emptyOptional = mergeConfig(defaultConfig(), { tts: { providers: { elevenlabs: { stability: "" } } } });
   assert.equal(emptyOptional.tts.providers.elevenlabs.stability, "");
+});
+
+test("自定义 TTS 配置：保存合法模板与请求头，密钥不回显", () => {
+  const template = '{\n  "text": "{{text}}",\n  "voice": "{{voice}}",\n  "speed": {{speed}}\n}';
+  const merged = mergeConfig(defaultConfig(), {
+    tts: {
+      provider: "custom",
+      providers: {
+        custom: {
+          baseUrl: "https://thirdparty.example.com/v1/tts/",
+          apiKey: "custom-secret",
+          authHeader: "X-API-Key",
+          authPrefix: "",
+          headersJson: '{"X-App":"demo"}',
+          bodyTemplate: template,
+          model: "my-model",
+          voice: "my-voice",
+          format: "wav",
+          speed: 1.1,
+          audioPath: "data.audio",
+        },
+      },
+    },
+  });
+  const saved = merged.tts.providers.custom;
+  assert.equal(merged.tts.provider, "custom");
+  assert.equal(saved.baseUrl, "https://thirdparty.example.com/v1/tts");
+  assert.equal(saved.apiKey, "custom-secret");
+  assert.equal(saved.authPrefix, "");
+  assert.equal(saved.headersJson, '{"X-App":"demo"}');
+  assert.equal(saved.bodyTemplate, template);
+  assert.equal(saved.format, "wav");
+  assert.equal(saved.audioPath, "data.audio");
+
+  const pub = publicConfig(merged);
+  assert.equal(pub.tts.ready, true);
+  assert.equal(pub.tts.providers.custom.apiKey, undefined);
+  assert.equal(pub.tts.providers.custom.hasApiKey, true);
+  assert.equal(pub.tts.providers.custom.bodyTemplate, template);
+});
+
+test("自定义 TTS 配置：未填写请求地址或模板时提示缺失，非法模板 / 请求头会被拒绝", () => {
+  const pub = publicConfig(mergeConfig(defaultConfig(), { tts: { provider: "custom" } }));
+  assert.equal(pub.tts.ready, false);
+  assert.ok(pub.tts.missing.some((item) => item.includes("请求地址")));
+  assert.ok(!pub.tts.missing.some((item) => item.includes("API Key")));
+
+  const emptyTemplate = publicConfig(
+    mergeConfig(defaultConfig(), { tts: { provider: "custom", providers: { custom: { bodyTemplate: "" } } } }),
+  );
+  assert.ok(emptyTemplate.tts.missing.some((item) => item.includes("请求体模板")));
+
+  assert.throws(
+    () => mergeConfig(defaultConfig(), { tts: { providers: { custom: { bodyTemplate: '{"text": "{{unknown}}"}' } } } }),
+    (error) => error instanceof AppError && error.code === "INVALID_CONFIG" && /\{\{unknown\}\}/.test(error.message),
+  );
+  assert.throws(
+    () => mergeConfig(defaultConfig(), { tts: { providers: { custom: { bodyTemplate: '{"text": {{text}}}' } } } }),
+    (error) => error instanceof AppError && error.code === "INVALID_CONFIG" && /JSON/.test(error.message),
+  );
+  assert.throws(
+    () => mergeConfig(defaultConfig(), { tts: { providers: { custom: { headersJson: '["x"]' } } } }),
+    (error) => error instanceof AppError && error.code === "INVALID_CONFIG",
+  );
+  assert.throws(
+    () => mergeConfig(defaultConfig(), { tts: { providers: { custom: { authHeader: "Bad Header" } } } }),
+    (error) => error instanceof AppError && error.code === "INVALID_CONFIG",
+  );
 });

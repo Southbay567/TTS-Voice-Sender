@@ -7,6 +7,7 @@ import {
   defaultProvidersConfig,
   getProvider,
 } from "./providers/catalog.mjs";
+import { validateCustomProviderConfig } from "./providers/custom.mjs";
 
 export const MAX_TEXT_LENGTH = 100;
 
@@ -178,7 +179,7 @@ function normalizeProviderConfig(entry, current, patch) {
       }
       base[field.key] = raw;
     } else {
-      base[field.key] = boundedString(raw ?? "", label, 2000);
+      base[field.key] = boundedString(raw ?? "", label, field.maxLength ?? 2000);
     }
   }
 
@@ -236,7 +237,9 @@ export function mergeConfig(current, patch) {
             code: "INVALID_CONFIG",
           });
         }
-        base.tts.providers[id] = normalizeProviderConfig(entry, base.tts.providers[id], providerPatch);
+        const normalized = normalizeProviderConfig(entry, base.tts.providers[id], providerPatch);
+        if (entry.id === "custom") validateCustomProviderConfig(normalized);
+        base.tts.providers[id] = normalized;
       }
     }
   }

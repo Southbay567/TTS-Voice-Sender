@@ -21,13 +21,14 @@
 > **目前仅实际测试过 FishAudio + SnowLuma（OneBot v11 实现）这一种组合。**
 
 - ✅ **已实测**：FishAudio TTS(API) 的测试连接、语音合成、前导静音、试听与发送；SnowLuma（OneBot v11，HTTP API）的连接、读取群聊 / 私聊、发送 `record` 语音段。
-- ⚠️ **已适配但尚未用真实账号实测**：OpenAI、StepFun、DeepSeek、MiMo、Genie、Edge、GSV（GPT-SoVITS 本地）、GSVI、阿里云百炼、Azure、MiniMax、火山引擎、Gemini、ElevenLabs 共 14 家服务。它们按各家官方文档与参考实现编写，并通过了模拟请求的自动化测试，但实际可用性可能随官方接口、模型、账号权限或网络环境变化而不同，使用前请先在设置页点击「测试连接」。
+- ⚠️ **已适配但尚未用真实账号实测**：OpenAI、StepFun、DeepSeek、MiMo、Genie、Edge、GSV（GPT-SoVITS 本地）、GSVI、阿里云百炼、Azure、MiniMax、火山引擎、Gemini、ElevenLabs 共 14 家服务，以及通用的「自定义 TTS(API)」供应商。它们按各家官方文档与参考实现编写，并通过了模拟请求的自动化测试，但实际可用性可能随官方接口、模型、账号权限或网络环境变化而不同，使用前请先在设置页点击「测试连接」。
 - ⚠️ **其他 OneBot v11 协议端未实测**：除 SnowLuma 外的协议端（NapCat、Lagrange、LLOneBot 等）理论上兼容 OneBot v11 的 `record` 语音段，但本项目没有逐一验证。
 - 欢迎把实测通过的服务 / 协议端组合反馈到 Issue，帮助完善这份列表。
 
 ## 本次内容（v1.1.2）
 
-- 支持 **15 家语音合成服务**：FishAudio、OpenAI、StepFun、DeepSeek、MiMo、Genie、Edge、GSV、GSVI、阿里云百炼、Azure、MiniMax、火山引擎、Gemini、ElevenLabs。
+- 支持 **16 家语音合成服务**：FishAudio、OpenAI、StepFun、DeepSeek、MiMo、Genie、Edge、GSV、GSVI、阿里云百炼、Azure、MiniMax、火山引擎、Gemini、ElevenLabs，以及用于接入未覆盖第三方接口的 **自定义 TTS(API)**。
+- **新增自定义供应商**：在提供商列表选择「自定义 TTS(API)」，填写完整请求地址、API Key（可选）与 JSON 请求体模板（支持 `{{text}}`、`{{model}}`、`{{voice}}`、`{{format}}`、`{{speed}}`、`{{apiKey}}` 占位符），并按需设置鉴权请求头、API Key 前缀与附加请求头，即可接入列表中没有的第三方 HTTP 语音接口；支持直接返回音频，或从 JSON 响应的指定字段读取 Base64（含 data URL）/ 音频 URL，WAV 输出同样自动加入 0.5 秒前导静音。
 - 设置页使用提供商卡片切换，每家服务的配置独立保存、互不覆盖；每家服务均可单独「测试连接」。
 - 每个 API 服务支持自定义 API Base URL、HTTP / HTTPS 代理与请求超时。
 - 每次合成自动在语音开头加入固定的 **0.5 秒**前导延迟：WAV 写入精确静音；FishAudio 的 MP3 / OPUS 使用停顿标签。
@@ -56,3 +57,4 @@
 - Edge TTS 固定输出 MP3（不写入前导静音）；火山引擎使用 V1 HTTP 接口，不支持豆包语音合成模型 2.0 音色。
 - Genie TTS 需要本机 Python 与 `genie_tts` 包；GSV / GSVI 需要自行运行对应的本地服务。
 - 代理仅支持 HTTP / HTTPS，不支持 SOCKS4 / SOCKS5。
+- 自定义 TTS 供应商固定使用 `POST` 发送 JSON 请求体；JSON 响应中的音频 URL 会直接下载（不携带 API Key）；GET / 表单 / WebSocket 等协议需使用专门适配或自建转发。

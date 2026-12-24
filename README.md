@@ -9,7 +9,7 @@ OneBot 协议端由你自己运行，本项目不打包、不安装、不修改�
 > **目前仅实际测试过 FishAudio + SnowLuma（OneBot v11 实现）这一种组合。**
 
 - ✅ **已实测**：FishAudio TTS(API) 的语音合成、测试连接、前导静音、试听与发送；SnowLuma（OneBot v11）的 HTTP API 连接、读取群聊 / 私聊、发送 `record` 语音段。
-- ⚠️ **已适配但尚未用真实账号实测**：OpenAI、StepFun、DeepSeek、MiMo、Genie、Edge、GSV（GPT-SoVITS 本地）、GSVI、阿里云百炼、Azure、MiniMax、火山引擎、Gemini、ElevenLabs 共 14 家服务。它们按各家官方文档与参考实现编写，并通过了模拟请求的自动化测试，但实际可用性可能随官方接口、模型、账号权限或网络环境变化而不同，使用前请先在设置页点击「测试连接」。
+- ⚠️ **已适配但尚未用真实账号实测**：OpenAI、StepFun、DeepSeek、MiMo、Genie、Edge、GSV（GPT-SoVITS 本地）、GSVI、阿里云百炼、Azure、MiniMax、火山引擎、Gemini、ElevenLabs 共 14 家服务，以及通用的「自定义 TTS(API)」供应商。它们按各家官方文档与参考实现编写，并通过了模拟请求的自动化测试，但实际可用性可能随官方接口、模型、账号权限或网络环境变化而不同，使用前请先在设置页点击「测试连接」。
 - ⚠️ **其他 OneBot v11 协议端未实测**：除 SnowLuma 外的协议端（NapCat、Lagrange、LLOneBot 等）理论上兼容 OneBot v11 的 `record` 语音段，但本项目没有逐一验证。
 - 欢迎把自己实测通过的服务 / 协议端组合反馈到 Issue，帮助完善这份列表。
 
@@ -18,7 +18,8 @@ OneBot 协议端由你自己运行，本项目不打包、不安装、不修改�
 - 简单的网页界面：输入文字，点击「确认并发送语音」即可；点击发送后输入框会自动清空，方便直接输入下一条（发送失败时会恢复原文便于重试）。
 - **发送队列**：第一条还在合成 / 发送时，可以继续输入并点击发送，后续消息会自动进入「发送队列」，按顺序逐条合成并发送，不需要等第一条结束。某条消息失败时会**自动重试 1 次**；如果重试后仍失败，队列会**自动暂停**（不会继续发送后面的消息），由你选择「重试此条」或「跳过并继续」。排队中的消息在发出前还可以手动操作：点击「暂停队列」会在当前条目完成后暂停，每条排队消息旁有「删除」按钮，也可以「清空排队」，暂停后点「继续发送」即可恢复。
 - **快速发送快捷键**：默认 `Ctrl + Enter`，点击输入框右下角的快捷键按钮即可自定义（至少包含 Ctrl / Alt / ⌘ 之一，例如 `Alt + S`、`Ctrl + Shift + Enter`）；录制时按 `Esc` 取消、按 `Delete` 或 `Backspace` 恢复默认，设置保存在浏览器本地。
-- **15 家语音合成服务**：FishAudio、OpenAI、StepFun、DeepSeek、MiMo、Genie、Edge、GSV（GPT-SoVITS 本地）、GSVI、阿里云百炼、Azure、MiniMax、火山引擎、Gemini、ElevenLabs。
+- **16 家语音合成服务**：FishAudio、OpenAI、StepFun、DeepSeek、MiMo、Genie、Edge、GSV（GPT-SoVITS 本地）、GSVI、阿里云百炼、Azure、MiniMax、火山引擎、Gemini、ElevenLabs，以及可接入未覆盖第三方接口的「自定义 TTS(API)」。
+- **自定义供应商**：在提供商列表选择「自定义 TTS(API)」，填写完整请求地址、API Key（可选）与 JSON 请求体模板（支持 `{{text}}`、`{{model}}`、`{{voice}}`、`{{format}}`、`{{speed}}`、`{{apiKey}}` 占位符），即可接入列表中没有的第三方 HTTP 语音接口；支持直接返回音频，或从 JSON 响应的指定字段读取 Base64 / 音频 URL。
 - 每家服务的配置分别保存，切换提供商不会互相覆盖；设置页用卡片选择提供商，下方自动显示对应的配置表单。
 - 固定发送目标：一次设置群号（或 QQ 号），以后直接发送；主页目标横幅上可一键切换当前发送的是群聊还是私聊。群聊和私聊会分别记录最近保存 / 使用过的历史会话（每类最多 8 条）：主页目标横幅的「历史」按钮可查看群聊 / 私聊历史并一键切换，设置页的目标分区也能点击历史标签快速填入，不用每次重新搜索。
 - 每个 API 类服务都支持可选 HTTP / HTTPS 代理、API Base URL 覆盖和请求超时设置；设置页可单独「测试连接」。
@@ -46,6 +47,7 @@ OneBot 协议端由你自己运行，本项目不打包、不安装、不修改�
 | 火山引擎 TTS(API) | API | 需填写 `voice_type` | WAV / MP3 | V1 HTTP 非流式接口，需要 AppID / Access Token / Cluster |
 | Gemini TTS | API | `gemini-3.8-flash-tts` + `Leda` | WAV | 返回 PCM 自动封装 WAV；国内网络通常需要代理 |
 | ElevenLabs TTS(API) | API | `eleven_multilingual_v2` + `JBFqnCBsd6RMkjVDRZzb` | WAV / MP3 / OPUS | WAV 通过 PCM 24kHz 自动封装 |
+| 自定义 TTS(API) | API | 自行填写请求地址与 JSON 请求体模板 | WAV / MP3 / OPUS | 接入列表未覆盖的第三方 HTTP 接口；支持自定义鉴权请求头、附加请求头与 JSON 响应音频字段（Base64 / URL） |
 
 > 各服务的可用模型、音色和接口字段可能随官方调整而变化；界面中所有模型、音色、Base URL 均可在高级选项或输入框中手动修改。
 
@@ -97,7 +99,7 @@ http://127.0.0.1:5000
 点击页面右上角「设置」。三个分区各有独立的保存按钮，可以分别保存，保存后立即生效，不必一次全部填完：
 
 1. **语音合成服务**
-   - 在「提供商」卡片中点选要使用的服务（共 15 家）。
+   - 在「提供商」卡片中点选要使用的服务（共 16 家，最后一张卡片「自定义 TTS(API)」可接入未覆盖的第三方接口）。
    - 下方会自动显示该服务的配置项；每家服务的配置分别保存，来回切换不会丢失。
    - 每个 API 服务都有「测试连接」：会用当前表单内容生成一小段测试语音（可能计入用量，不会自动保存或发送到 QQ）。
    - 点击本区「保存语音设置」即可启用该服务；之后再切换提供商，只需点选并保存。
@@ -140,6 +142,7 @@ http://127.0.0.1:5000
 - **火山引擎 TTS(API)**：在火山引擎豆包语音控制台创建应用，填写 AppID、Access Token、Cluster（默认 `volcano_tts`）和音色类型 `voice_type`。当前适配的是 V1 HTTP 非流式接口（`https://openspeech.bytedance.com/api/v1/tts`），不支持「豆包语音合成模型 2.0」的音色。
 - **Gemini TTS**：在 <https://aistudio.google.com/apikey> 创建 API Key，默认模型 `gemini-3.8-flash-tts`、音色 `Leda`，可填写风格提示词。Gemini 返回 PCM，工具会自动封装为标准 WAV。国内网络通常需要填写代理。
 - **ElevenLabs TTS(API)**：在 <https://elevenlabs.io/app/settings/api-keys> 创建 API Key，填写 Voice ID（默认 `JBFqnCBsd6RMkjVDRZzb`，即 George），默认模型 `eleven_multilingual_v2`。WAV 通过 PCM 24kHz 自动封装；也可选 MP3 / OPUS。
+- **自定义 TTS(API)**：用于接入列表中没有覆盖的第三方 HTTP 语音接口（请求方式固定为 `POST`）。填写完整的请求地址；按第三方接口文档修改 JSON 请求体模板，模板中可使用占位符：`{{text}}`（合成文字）、`{{model}}`、`{{voice}}`、`{{format}}`（wav / mp3 / opus）、`{{speed}}`（数字，可不加引号）、`{{apiKey}}`。字符串占位符需要保留双引号，例如 `{"text": "{{text}}", "voice": "{{voice}}"}`。默认以 `Authorization: Bearer <API Key>` 鉴权，可在「高级设置」中改为其他请求头名称 / 前缀（例如请求头填 `X-API-Key`、前缀留空），或填写附加请求头 JSON。接口直接返回音频二进制时，「响应音频字段」留空即可；如果接口返回 JSON，则填写音频所在字段路径（如 `data.audio`、`data.url`、`data[0].url`），支持 Base64（可带 `data:audio/wav;base64,` 前缀）或音频 URL。默认模板对应 OpenAI 兼容的 `/audio/speech` 请求体。
 
 ## OneBot 需要怎样配置
 
@@ -190,7 +193,7 @@ http://127.0.0.1:5000
 
 每次合成会自动在开头加入固定的 0.5 秒（500 毫秒）延迟：
 
-- 输出为 WAV 时，工具会解析 WAV 并在开头写入真实静音（适用于 FishAudio、OpenAI、StepFun、DeepSeek、MiMo、Genie、GSV、GSVI、百炼、Azure、MiniMax、火山引擎、Gemini、ElevenLabs 的 WAV 输出）。
+- 输出为 WAV 时，工具会解析 WAV 并在开头写入真实静音（适用于 FishAudio、OpenAI、StepFun、DeepSeek、MiMo、Genie、GSV、GSVI、百炼、Azure、MiniMax、火山引擎、Gemini、ElevenLabs 以及自定义 TTS 的 WAV 输出）。
 - FishAudio 输出 MP3 / OPUS 时，使用模型的停顿标签 `[break]`（S1 模型使用 `(break)`）。
 - Edge TTS 固定输出 MP3，其他服务的 MP3 / OPUS 输出不额外写入静音，由接口直接返回。
 
@@ -266,7 +269,7 @@ node scripts/build-release.mjs --node-exe "C:\path\to\node.exe"
 测试覆盖：
 
 - 配置保存、旧版 Fish 配置迁移、密钥不回显、清除密钥、各服务配置互不覆盖、URL 与参数校验
-- 15 家语音服务目录与适配器一一对应
+- 16 家语音服务目录与适配器一一对应（含自定义 TTS 模板渲染、JSON 响应解析）
 - 每家服务的请求地址、请求头 / 请求体、响应解析与错误映射（含 Edge WebSocket 协议、Genie Python 子进程）
 - 代理请求、前导静音、PCM 封装 WAV、流式 WAV 占位长度处理
 - OneBot HTTP 调用、Bearer Token 回退、WebSocket 调用
@@ -290,7 +293,7 @@ tts-voice-sender/
 │  ├─ config.mjs         配置读写、校验与旧配置迁移
 │  ├─ tts.mjs            语音合成统一入口与调度
 │  ├─ providers/
-│  │  ├─ catalog.mjs     15 家服务目录（默认值与表单字段）
+│  │  ├─ catalog.mjs     16 家服务目录（默认值与表单字段）
 │  │  ├─ common.mjs      代理、HTTP、错误与音频读取公共工具
 │  │  ├─ fishaudio.mjs   FishAudio
 │  │  ├─ openai.mjs      OpenAI / StepFun
@@ -304,7 +307,8 @@ tts-voice-sender/
 │  │  ├─ minimax.mjs     MiniMax
 │  │  ├─ volcengine.mjs  火山引擎
 │  │  ├─ gemini.mjs      Gemini
-│  │  └─ elevenlabs.mjs  ElevenLabs
+│  │  ├─ elevenlabs.mjs  ElevenLabs
+│  │  └─ custom.mjs      自定义 TTS（通用 HTTP 模板）
 │  ├─ wav.mjs            WAV 前导静音与 PCM 封装
 │  ├─ onebot.mjs         OneBot HTTP / WebSocket 客户端
 │  └─ errors.mjs         统一错误结构
@@ -337,7 +341,8 @@ tts-voice-sender/
 - 火山引擎使用 V1 HTTP 非流式接口，不支持豆包语音合成模型 2.0 音色。
 - Genie TTS 需要本机 Python 环境与 `genie_tts` 包；GSV / GSVI 需要自行运行对应的本地服务。
 - 各服务的模型列表、音色 ID 与接口参数以其官方文档为准；本项目只做请求转发与错误提示，不内置任何 API Key。
-- **测试范围有限**：目前仅实际测试过 FishAudio + SnowLuma（OneBot v11）组合；其余 14 家 TTS 服务和 OneBot 协议端仅完成适配与模拟测试，尚未逐一真实环境验证。
+- **测试范围有限**：目前仅实际测试过 FishAudio + SnowLuma（OneBot v11）组合；其余 14 家 TTS 服务、自定义 TTS 供应商和 OneBot 协议端仅完成适配与模拟测试，尚未逐一真实环境验证。
+- 自定义 TTS 供应商固定使用 `POST` 发送 JSON 请求体；如果 JSON 响应给出的是音频 URL，会直接下载该地址（不附带 API Key）；GET 请求、表单上传、WebSocket 等协议不在通用模板支持范围内，需要专门的供应商适配或自建转发。
 
 ## 许可证
 

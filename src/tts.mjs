@@ -3,6 +3,7 @@ import { MAX_TEXT_LENGTH } from "./config.mjs";
 import { getProvider } from "./providers/catalog.mjs";
 import { mimeForFormat, timeoutMsFrom } from "./providers/common.mjs";
 import { synthesizeAzure } from "./providers/azure.mjs";
+import { synthesizeCustom } from "./providers/custom.mjs";
 import { synthesizeBailian } from "./providers/bailian.mjs";
 import { synthesizeDeepSeek } from "./providers/deepseek.mjs";
 import { synthesizeEdge } from "./providers/edge.mjs";
@@ -33,6 +34,7 @@ export const TTS_ADAPTERS = {
   volcengine: synthesizeVolcengine,
   gemini: synthesizeGemini,
   elevenlabs: synthesizeElevenLabs,
+  custom: synthesizeCustom,
 };
 
 // 固定 0.5 秒前导延迟（不再随机）。

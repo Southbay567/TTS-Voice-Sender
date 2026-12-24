@@ -116,17 +116,17 @@ test("端到端：保存配置 → 测试连接 → 读取群 → 试听 → 发
   const appUrl = await listen(app.server);
 
   try {
-    // 1. 初始配置未就绪，公开视图不暴露密钥字段，并提供 15 家服务目录。
+    // 1. 初始配置未就绪，公开视图不暴露密钥字段，并提供 16 家服务目录。
     let response = await fetch(`${appUrl}/api/config`);
     let payload = await response.json();
     assert.equal(response.status, 200);
     assert.equal(payload.config.ready, false);
     assert.equal(payload.version, JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);
     assert.equal(payload.config.tts.provider, "fishaudio");
-    assert.equal(payload.providers.length, 15);
+    assert.equal(payload.providers.length, 16);
     assert.deepEqual(
       payload.providers.map((provider) => provider.id),
-      ["fishaudio", "openai", "stepfun", "deepseek", "mimo", "genie", "edge", "gsv", "gsvi", "bailian", "azure", "minimax", "volcengine", "gemini", "elevenlabs"],
+      ["fishaudio", "openai", "stepfun", "deepseek", "mimo", "genie", "edge", "gsv", "gsvi", "bailian", "azure", "minimax", "volcengine", "gemini", "elevenlabs", "custom"],
     );
     for (const provider of payload.providers) {
       assert.ok(Array.isArray(provider.fields));

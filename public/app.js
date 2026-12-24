@@ -158,6 +158,8 @@ const PROVIDER_LOGOS = {
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8c.7 5 3.7 8 9.2 9.2-5.5 1.2-8.5 4.2-9.2 9.2-.7-5-3.7-8-9.2-9.2 5.5-1.2 8.5-4.2 9.2-9.2Z" fill="currentColor"/></svg>',
   elevenlabs:
     '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="13" y="5" width="4" height="14" rx="1" fill="currentColor"/></svg>',
+  custom:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="16" cy="7" r="2.2" fill="currentColor"/><circle cx="8" cy="17" r="2.2" fill="currentColor"/></svg>',
 };
 
 const state = {
@@ -401,6 +403,12 @@ function fieldHtml(entry, field, draft) {
     control =
       `<input id="${id}" type="range" data-field="${escapeAttr(field.key)}" min="${field.min}" max="${field.max}" step="${field.step ?? 1}" value="${value}">` +
       `<div class="range-scale"><span>${escapeHtml(left)}</span><span>${escapeHtml(right)}</span></div>`;
+  } else if (field.type === "textarea") {
+    const value = raw === undefined || raw === null ? "" : String(raw);
+    const maxLength = field.maxLength ? ` maxlength="${field.maxLength}"` : "";
+    control =
+      `<textarea id="${id}" data-field="${escapeAttr(field.key)}" rows="${field.rows ?? 5}" spellcheck="false" autocomplete="off" placeholder="${escapeAttr(field.placeholder ?? "")}"${maxLength}>` +
+      `${escapeHtml(value)}</textarea>`;
   } else if (field.type === "password") {
     const hasSaved = Boolean(draft.hasApiKey);
     const placeholder = hasSaved ? "已保存，留空保持不变" : field.placeholder ?? "";
@@ -445,6 +453,8 @@ function renderProviderFields() {
   els.providerAdvancedFields.innerHTML = advanced.map((field) => fieldHtml(entry, field, draft)).join("");
   els.providerAdvanced.hidden = advanced.length === 0;
   els.providerAdvanced.open = false;
+  const summary = els.providerAdvanced.querySelector("summary");
+  if (summary) summary.textContent = entry.advancedLabel || "高级设置（API 地址 / 代理 / 超时）";
 }
 
 function readProviderForm() {
