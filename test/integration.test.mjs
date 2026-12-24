@@ -121,6 +121,7 @@ test("端到端：保存配置 → 测试连接 → 读取群 → 试听 → 发
     let payload = await response.json();
     assert.equal(response.status, 200);
     assert.equal(payload.config.ready, false);
+    assert.equal(payload.version, JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);
     assert.equal(payload.config.tts.provider, "fishaudio");
     assert.equal(payload.providers.length, 15);
     assert.deepEqual(
@@ -387,6 +388,8 @@ test("端到端：保存配置 → 测试连接 → 读取群 → 试听 → 发
     const html = await response.text();
     assert.equal(response.status, 200);
     assert.match(html, /TTS Voice Sender/);
+    assert.match(html, /id="app-version"/);
+    assert.doesNotMatch(html, /TTS Voice Sender 1\.0\.0/);
     assert.match(html, /maxlength="100"/);
     assert.match(html, /0 \/ 100/);
     assert.match(html, /id="tts-status"/);

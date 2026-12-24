@@ -14,7 +14,13 @@ const DEFAULT_PUBLIC_DIR = path.join(MODULE_DIR, "public");
 const DEFAULT_CONFIG_PATH = path.join(MODULE_DIR, "data", "config.json");
 const MAX_JSON_BYTES = 64 * 1024;
 const TTS_TEST_TEXT = "你好，这是一次连接测试。";
-const APP_VERSION = "1.0.0";
+const APP_VERSION = (() => {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(MODULE_DIR, "package.json"), "utf8")).version || "0.0.0";
+  } catch {
+    return "0.0.0";
+  }
+})();
 export const DEFAULT_PORT = 5000;
 
 const MIME_TYPES = new Map([

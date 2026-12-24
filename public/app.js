@@ -128,6 +128,7 @@ const els = {
   onebotTargetId: $("onebot-target-id"),
   onebotTargetName: $("onebot-target-name"),
   toast: $("toast"),
+  appVersion: $("app-version"),
 };
 
 const DEFAULT_SEND_LABEL = "确认并发送语音";
@@ -929,6 +930,9 @@ async function loadConfig() {
   const data = await apiJson("/api/config");
   state.config = data.config;
   state.catalog = Array.isArray(data.providers) ? data.providers : [];
+  if (els.appVersion && data.version) {
+    els.appVersion.textContent = `TTS Voice Sender ${data.version}`;
+  }
   renderConfig();
   updateCharCount();
 }
