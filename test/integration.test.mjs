@@ -856,12 +856,12 @@ test("自动更新接口：返回是否有新版本并缓存检测结果", async
     logger: { info() {}, error() {} },
     updateFetchImpl: async (url) => {
       updateRequests += 1;
-      if (url === "https://api.github.com/repos/Southbay567/tts-voice-sender/releases/latest") {
+      if (url === "https://api.github.com/repos/Southbay567/TTS-Voice-Sender/releases/latest") {
         return new Response(
           JSON.stringify({
             tag_name: `v${latest}`,
             name: `TTS Voice Sender v${latest}`,
-            html_url: `https://github.com/Southbay567/tts-voice-sender/releases/tag/v${latest}`,
+            html_url: `https://github.com/Southbay567/TTS-Voice-Sender/releases/tag/v${latest}`,
             published_at: "2026-12-25T00:00:00Z",
           }),
           { status: 200, headers: { "content-type": "application/json" } },
@@ -882,7 +882,7 @@ test("自动更新接口：返回是否有新版本并缓存检测结果", async
       JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version,
     );
     assert.equal(data.latestVersion, "9.9.9");
-    assert.equal(data.releaseUrl, "https://github.com/Southbay567/tts-voice-sender/releases/tag/v9.9.9");
+    assert.equal(data.releaseUrl, "https://github.com/Southbay567/TTS-Voice-Sender/releases/tag/v9.9.9");
     const callsAfterFirst = updateRequests;
     assert.ok(callsAfterFirst >= 1);
     // 成功的获取方式会被保存为常用方式

@@ -4,13 +4,17 @@ import path from "node:path";
 import { ProxyAgent } from "undici";
 import { isSocksProxyUrl, socksFetch } from "./socks.mjs";
 
-export const UPDATE_REPO = "Southbay567/tts-voice-sender";
+export const UPDATE_REPO = "Southbay567/TTS-Voice-Sender";
+// 旧仓库名（GitHub 会自动重定向）作为额外入口与链接兼容。
+const LEGACY_REPO = "Southbay567/tts-voice-sender";
 const PROXY_PROTOCOLS = ["http:", "https:", "socks:", "socks4:", "socks4a:", "socks5:", "socks5h:"];
 const REPO_URL = `https://github.com/${UPDATE_REPO}`;
+const REPO_URLS = [REPO_URL, `https://github.com/${LEGACY_REPO}`];
 const API_LATEST_URL = `https://api.github.com/repos/${UPDATE_REPO}/releases/latest`;
 const RELEASES_ATOM_URL = `${REPO_URL}/releases.atom`;
 const RELEASES_LATEST_URL = `${REPO_URL}/releases/latest`;
 const RAW_PACKAGE_URL = `https://raw.githubusercontent.com/${UPDATE_REPO}/main/package.json`;
+const RELEASE_URL_PATTERN = /^https:\/\/github\.com\/(?:Southbay567\/tts-voice-sender|Southbay567\/TTS-Voice-Sender)\/releases\/tag\/[^/?#\s]+/i;
 
 const REQUEST_TIMEOUT_MS = 5000;
 const TOTAL_DEADLINE_MS = 30000;
@@ -36,12 +40,15 @@ const GITHUB_ACCELERATORS = [
 ];
 
 // 镜像仓库 / CDN 读取 main 分支 package.json 的版本号（自动发版流程会把版本号提交到 main）。
+// 新仓库名优先，旧仓库路径作为兜底（GitHub 改名后镜像可能只索引了其中一个名字）。
 const PACKAGE_MIRRORS = [
   { url: `https://cdn.jsdelivr.net/gh/${UPDATE_REPO}@main/package.json`, label: "jsDelivr 镜像" },
   { url: `https://fastly.jsdelivr.net/gh/${UPDATE_REPO}@main/package.json`, label: "jsDelivr Fastly 镜像" },
   { url: `https://gcore.jsdelivr.net/gh/${UPDATE_REPO}@main/package.json`, label: "jsDelivr Gcore 镜像" },
   { url: `https://cdn.statically.io/gh/${UPDATE_REPO}/main/package.json`, label: "Statically 镜像" },
   { url: `https://raw.gitmirror.com/${UPDATE_REPO}/main/package.json`, label: "GitMirror 镜像" },
+  { url: `https://cdn.jsdelivr.net/gh/${LEGACY_REPO}@main/package.json`, label: "jsDelivr 镜像（旧仓库名）" },
+  { url: `https://raw.githubusercontent.com/${LEGACY_REPO}/main/package.json`, label: "GitHub Raw（旧仓库名）" },
   { url: RAW_PACKAGE_URL, label: "GitHub Raw" },
 ];
 
@@ -112,7 +119,7 @@ function proxyIdentity(proxyUrl) {
 
 function trustedReleaseUrl(url) {
   const raw = String(url ?? "").trim();
-  if (/^https:\/\/github\.com\/Southbay567\/tts-voice-sender\/releases\/tag\/[^/?#\s]+/i.test(raw)) {
+  if (RELEASE_URL_PATTERN.test(raw)) {
     return raw.split("#")[0];
   }
   return "";
@@ -276,71 +283,106 @@ export function collectProxyCandidates({ env = process.env, platform = process.p
   return proxies;
 }
 
+// 每类「连接 GitHub 仓库」的入口：保存为常用方式只允许这些类型（镜像 / 加速地址不保存）。
+const DIRECT_HEAD = "github-api";
+const PROXY_HEAD = "github-api-proxy:";
+const OTHER_GITHUB_HEAD = "github-other:";
+
 export function buildUpdateWaves({ env = process.env, platform = process.platform } = {}) {
   const apiHeaders = { Accept: "application/vnd.github+json" };
   const atomHeaders = { Accept: "application/atom+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5" };
   const htmlHeaders = { Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5" };
+  const packageHeaders = { Accept: "application/json, text/plain;q=0.8, */*;q=0.5" };
 
-  const wave1 = [
-    { key: "github-api", url: API_LATEST_URL, kind: "api", headers: apiHeaders, label: "GitHub API（直连）" },
+  // 第 1 层：直连 GitHub（API → Releases Atom → Releases 页面）
+  const direct = [
+    { key: DIRECT_HEAD, url: API_LATEST_URL, kind: "api", headers: apiHeaders, label: "GitHub API（直连）" },
     { key: "github-atom", url: RELEASES_ATOM_URL, kind: "atom", headers: atomHeaders, label: "GitHub Releases（直连）" },
     { key: "github-releases-page", url: RELEASES_LATEST_URL, kind: "page", headers: htmlHeaders, label: "GitHub Releases 页面（直连）" },
   ];
+
+  // 第 2 层：通过代理连接 GitHub（每个代理 3 个入口；api.github.com 走 github-api-proxy:<代理> 以保留常用方式）
+  const proxy = [];
   for (const proxyUrl of collectProxyCandidates({ env, platform })) {
     const proxyId = proxyIdentity(proxyUrl) || hostLabel(proxyUrl);
-    wave1.push({
-      key: `github-api-proxy:${proxyId}`,
-      url: API_LATEST_URL,
-      kind: "api",
-      proxyUrl,
-      headers: apiHeaders,
-      label: `GitHub API（代理 ${hostLabel(proxyUrl)}）`,
-    });
-    wave1.push({
-      key: `github-atom-proxy:${proxyId}`,
-      url: RELEASES_ATOM_URL,
-      kind: "atom",
-      proxyUrl,
-      headers: atomHeaders,
-      label: `GitHub Releases（代理 ${hostLabel(proxyUrl)}）`,
-    });
+    const proxyLabel = hostLabel(proxyUrl);
+    // 只要是通过代理成功连上 GitHub，就保存该代理方式为常用方式（下次会先试它；失效则按顺序重来）。
+    const prefix = `${PROXY_HEAD}${proxyId}:`;
+    proxy.push(
+      {
+        key: `${prefix}api`,
+        url: API_LATEST_URL,
+        kind: "api",
+        proxyUrl,
+        headers: apiHeaders,
+        label: `GitHub API（代理 ${proxyLabel}）`,
+      },
+      {
+        key: `${prefix}atom`,
+        url: RELEASES_ATOM_URL,
+        kind: "atom",
+        proxyUrl,
+        headers: atomHeaders,
+        label: `GitHub Releases（代理 ${proxyLabel}）`,
+      },
+      {
+        key: `${prefix}page`,
+        url: RELEASES_LATEST_URL,
+        kind: "page",
+        proxyUrl,
+        headers: htmlHeaders,
+        label: `GitHub Releases 页面（代理 ${proxyLabel}）`,
+      },
+    );
   }
 
-  const wave2 = PACKAGE_MIRRORS.map((mirror) => ({
+  // 第 3 层：其他 GitHub 入口（不经过镜像，仍属于 GitHub 仓库本身）
+  const otherGithub = [
+    { key: `${OTHER_GITHUB_HEAD}raw-main`, url: RAW_PACKAGE_URL, kind: "package", headers: packageHeaders, label: "GitHub Raw（main 分支 package.json）" },
+    { key: `${OTHER_GITHUB_HEAD}legacy-api`, url: `https://api.github.com/repos/${LEGACY_REPO}/releases/latest`, kind: "api", headers: apiHeaders, label: "GitHub API（旧仓库名入口）" },
+    { key: `${OTHER_GITHUB_HEAD}legacy-atom`, url: `https://github.com/${LEGACY_REPO}/releases.atom`, kind: "atom", headers: atomHeaders, label: "GitHub Releases（旧仓库名入口）" },
+    { key: `${OTHER_GITHUB_HEAD}legacy-raw`, url: `https://raw.githubusercontent.com/${LEGACY_REPO}/main/package.json`, kind: "package", headers: packageHeaders, label: "GitHub Raw（旧仓库名入口）" },
+  ];
+
+  // 第 4 层：第三方 GitHub 加速地址
+  const accelerators = [];
+  for (const prefix of GITHUB_ACCELERATORS) {
+    const label = `GitHub 加速（${hostLabel(prefix)}）`;
+    accelerators.push(
+      {
+        key: `accelerator-atom:${prefix}`,
+        url: `${prefix}${RELEASES_ATOM_URL}`,
+        kind: "atom",
+        headers: atomHeaders,
+        label,
+      },
+      {
+        key: `accelerator-api:${prefix}`,
+        url: `${prefix}${API_LATEST_URL}`,
+        kind: "api",
+        headers: apiHeaders,
+        label: `${label} API`,
+      },
+      {
+        key: `accelerator-raw:${prefix}`,
+        url: `${prefix}${RAW_PACKAGE_URL}`,
+        kind: "package",
+        headers: packageHeaders,
+        label: `${label} package.json`,
+      },
+    );
+  }
+
+  // 第 5 层：镜像仓库 / CDN（最慢，只在前面全部失败后才尝试）
+  const mirrors = PACKAGE_MIRRORS.map((mirror) => ({
     key: `package-mirror:${mirror.url}`,
     url: mirror.url,
     kind: "package",
-    headers: { Accept: "application/json, text/plain;q=0.8, */*;q=0.5" },
+    headers: packageHeaders,
     label: mirror.label,
   }));
 
-  const wave3 = [];
-  for (const prefix of GITHUB_ACCELERATORS) {
-    const label = `GitHub 加速（${hostLabel(prefix)}）`;
-    wave3.push({
-      key: `accelerator-atom:${prefix}`,
-      url: `${prefix}${RELEASES_ATOM_URL}`,
-      kind: "atom",
-      headers: atomHeaders,
-      label,
-    });
-    wave3.push({
-      key: `accelerator-api:${prefix}`,
-      url: `${prefix}${API_LATEST_URL}`,
-      kind: "api",
-      headers: apiHeaders,
-      label: `${label} API`,
-    });
-    wave3.push({
-      key: `accelerator-raw:${prefix}`,
-      url: `${prefix}${RAW_PACKAGE_URL}`,
-      kind: "package",
-      headers: { Accept: "application/json, text/plain;q=0.8, */*;q=0.5" },
-      label: `${label} package.json`,
-    });
-  }
-
-  return [wave1, wave2, wave3];
+  return [direct, proxy, otherGithub, accelerators, mirrors];
 }
 
 async function attemptUpdateSource(source, { fetchImpl, waveSignal, timeoutMs }) {
@@ -399,6 +441,38 @@ function failureResult(current, now, error) {
   };
 }
 
+// 只有「直连 GitHub」或「通过代理连接 GitHub」成功时才保存为常用方式；
+// 其他 GitHub 入口 / GitHub 加速地址 / 镜像仓库 都不保存（它们更慢或更不稳定）。
+export function isSavableMethod(methodKey) {
+  const key = String(methodKey ?? "").trim();
+  if (!key) return false;
+  // 直连 GitHub（API / Releases Atom / Releases 页面）或通过代理连接 GitHub（含代理的三种入口）。
+  return isDirectKey(key) || isProxyKey(key);
+}
+
+function isDirectKey(key) {
+  return key === DIRECT_HEAD || key === "github-atom" || key === "github-releases-page";
+}
+
+function isProxyKey(key) {
+  return key.startsWith(PROXY_HEAD) || key.startsWith("github-atom-proxy:") || key.startsWith("github-page-proxy:");
+}
+
+// 在一层候选入口中并发尝试，返回最先成功的那个（失败 / 被取消的请求直接忽略）。
+async function raceLayer(sources, { fetchImpl, waveSignal, timeoutMs }) {
+  if (sources.length === 0) return null;
+  const attempts = sources.map(async (source) => {
+    const result = await attemptUpdateSource(source, { fetchImpl, waveSignal, timeoutMs });
+    if (!result) throw new Error(`${source.label}: 未获取到版本`);
+    return result;
+  });
+  try {
+    return await Promise.any(attempts);
+  } catch {
+    return null;
+  }
+}
+
 export async function checkForUpdate({
   currentVersion,
   fetchImpl = globalThis.fetch,
@@ -412,57 +486,67 @@ export async function checkForUpdate({
   if (!current) return failureResult(null, now, "当前版本号格式不正确");
   if (typeof fetchImpl !== "function") return failureResult(current, now, "当前运行环境不支持 fetch");
 
+  // 访问顺序严格为：直连 → 代理连接 GitHub → 其他 GitHub 入口 → GitHub 加速地址 → 镜像仓库。
+  // waves 的结构：[直连, 代理, 其他 GitHub 入口, 加速地址, 镜像仓库]。
   const waves = buildUpdateWaves({ env, platform });
+  const [direct, proxy, otherGithub, accelerators, mirrors] = waves;
   const deadline = now() + TOTAL_DEADLINE_MS;
-  let winner = null;
   const savedKey = String(preferredKey ?? "").trim();
+  const savedSource =
+    savedKey && isSavableMethod(savedKey) ? waves.flat().find((source) => source.key === savedKey) ?? null : null;
+  let winner = null;
 
-  // 1) 先尝试上次成功访问仓库的「常用方式」。
-  if (savedKey) {
-    const preferredSource = waves.flat().find((source) => source.key === savedKey);
-    if (preferredSource) {
-      const preferredController = new AbortController();
-      const timeoutMs = Math.min(REQUEST_TIMEOUT_MS, Math.max(500, deadline - now()));
-      winner = await attemptUpdateSource(preferredSource, {
-        fetchImpl,
-        waveSignal: preferredController.signal,
-        timeoutMs,
-      });
-      if (winner) {
-        logger?.info?.(`[update] 常用方式连接成功：${winner.source}`);
-      } else {
-        logger?.info?.(`[update] 常用方式不可用（${preferredSource.label}），重新尝试全部获取方式`);
-      }
+  const timeoutFor = () => Math.min(REQUEST_TIMEOUT_MS, Math.max(500, deadline - now()));
+
+  // 1) 先尝试上次保存的「常用方式」（只可能是直连或代理连接 GitHub）。
+  if (savedSource) {
+    const preferredController = new AbortController();
+    winner = await attemptUpdateSource(savedSource, {
+      fetchImpl,
+      waveSignal: preferredController.signal,
+      timeoutMs: timeoutFor(),
+    });
+    if (winner) {
+      logger?.info?.(`[update] 常用方式连接成功：${winner.source}`);
+    } else {
+      logger?.info?.(`[update] 常用方式不可用（${savedSource.label}），按顺序重新尝试全部获取方式`);
     }
   }
 
-  // 2) 常用方式不可用（或尚未保存）时，从头按波次尝试全部方式；本次刚失败的常用方式不再重复尝试。
+  // 2) 常用方式不可用（或尚未保存）时，按「直连 → 代理 → 其他 GitHub 入口 → GitHub 加速地址 → 镜像仓库」逐层尝试。
   if (!winner) {
-    for (const wave of waves) {
+    const layers = [
+      { name: "直连 GitHub", sources: direct.slice() },
+      { name: "代理连接 GitHub", sources: proxy.slice() },
+      { name: "其他 GitHub 入口", sources: otherGithub.slice() },
+      { name: "GitHub 加速地址", sources: accelerators.slice() },
+      { name: "镜像仓库", sources: mirrors.slice() },
+    ];
+    // 常用方式已单独试过；重头尝试时把对应入口从所在层去掉，避免短时间重复同一个失败请求。
+    if (savedSource && isDirectKey(savedSource.key)) {
+      layers[0].sources = layers[0].sources.filter((source) => source.key !== savedSource.key);
+    }
+    if (savedSource && isProxyKey(savedSource.key)) {
+      layers[1].sources = layers[1].sources.filter((source) => source.key !== savedSource.key);
+    }
+    for (const layer of layers) {
       if (now() >= deadline) break;
-      const candidates = savedKey ? wave.filter((source) => source.key !== savedKey) : wave;
-      if (candidates.length === 0) continue;
-      const timeoutMs = Math.min(REQUEST_TIMEOUT_MS, Math.max(500, deadline - now()));
-      const waveController = new AbortController();
-      const attempts = candidates.map(async (source) => {
-        const result = await attemptUpdateSource(source, {
-          fetchImpl,
-          waveSignal: waveController.signal,
-          timeoutMs,
-        });
-        if (!result) throw new Error(`${source.label}: 未获取到版本`);
-        if (!waveController.signal.aborted) waveController.abort();
-        return result;
-      });
-
+      if (layer.sources.length === 0) continue;
+      const controller = new AbortController();
+      const attemptTimeout = timeoutFor();
       try {
-        winner = await Promise.any(attempts);
-      } catch {
-        winner = null;
+        winner = await raceLayer(layer.sources, {
+          fetchImpl,
+          waveSignal: controller.signal,
+          timeoutMs: attemptTimeout,
+        });
       } finally {
-        waveController.abort();
+        controller.abort();
       }
-      if (winner) break;
+      if (winner) {
+        logger?.info?.(`[update] 通过「${layer.name}」获取到版本：${winner.source}`);
+        break;
+      }
     }
   }
 
@@ -473,6 +557,7 @@ export async function checkForUpdate({
   }
 
   const comparison = compareVersions(winner.version, current);
+  const method = winner.methodKey ?? "";
   const result = {
     ok: true,
     updateAvailable: comparison !== null && comparison > 0,
@@ -482,7 +567,9 @@ export async function checkForUpdate({
     publishedAt: winner.publishedAt,
     releaseUrl: winner.releaseUrl,
     source: winner.source,
-    method: winner.methodKey ?? "",
+    method,
+    // 是否属于「直连 / 代理连接 GitHub」的常用方式（其他入口、加速地址、镜像仓库为 false）。
+    savable: isSavableMethod(method),
     checkedAt: new Date(now()).toISOString(),
   };
   logger?.info?.(
@@ -495,9 +582,20 @@ function loadStoredMethod(storagePath) {
   if (!storagePath) return "";
   try {
     const parsed = JSON.parse(fs.readFileSync(storagePath, "utf8"));
-    return typeof parsed?.method === "string" ? parsed.method.trim() : "";
+    const method = typeof parsed?.method === "string" ? parsed.method.trim() : "";
+    // 旧版本可能保存过镜像 / 加速地址等非 GitHub 直连 / 代理方式，这里直接忽略，不再作为常用方式。
+    return isSavableMethod(method) ? method : "";
   } catch {
     return "";
+  }
+}
+
+function removeStoredMethod(storagePath) {
+  if (!storagePath) return;
+  try {
+    if (fs.existsSync(storagePath)) fs.rmSync(storagePath, { force: true });
+  } catch {
+    // 删除失败不影响本次检查。
   }
 }
 
@@ -518,7 +616,9 @@ function saveStoredMethod(storagePath, method, source) {
   }
 }
 
-// 带内存缓存、并发去重与「常用获取方式」持久化：上次成功的方式下次优先尝试，失败再从头尝试全部方式。
+// 带内存缓存、并发去重与「常用获取方式」持久化：
+// 只有通过直连或代理连接 GitHub 仓库成功时才保存常用方式（其他入口 / 加速地址 / 镜像仓库不保存），
+// 常用方式失效时按「直连 → 代理 → 其他 GitHub 入口 → GitHub 加速地址 → 镜像仓库」顺序重新尝试。
 export function createUpdateService({
   currentVersion,
   fetchImpl = globalThis.fetch,
@@ -533,6 +633,10 @@ export function createUpdateService({
   let cache = null;
   let inFlight = null;
   let preferredKey = loadStoredMethod(storagePath);
+  if (!preferredKey && storagePath) {
+    // 清理旧版本遗留的不可保存方式（例如旧版本保存过的镜像 / 加速地址）。
+    removeStoredMethod(storagePath);
+  }
 
   async function check({ force = false } = {}) {
     const time = now();
@@ -549,10 +653,12 @@ export function createUpdateService({
           logger,
           preferredKey,
         });
-        if (result.ok && result.method && result.method !== preferredKey) {
+        if (result.ok && result.method && isSavableMethod(result.method) && result.method !== preferredKey) {
           preferredKey = result.method;
           saveStoredMethod(storagePath, result.method, result.source);
           logger?.info?.(`[update] 已保存常用获取方式：${result.source}`);
+        } else if (result.ok && result.method && !isSavableMethod(result.method)) {
+          logger?.info?.(`[update] ${result.source} 不是直连 / 代理方式，不保存为常用方式（下次仍优先尝试直连 / 代理）`);
         }
         cache = { result, expiresAt: now() + (result.ok ? ttlMs : failureTtlMs) };
         return result;

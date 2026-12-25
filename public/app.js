@@ -1030,7 +1030,10 @@ function showToast(message) {
 }
 
 const UPDATE_CHECK_INTERVAL_MS = 10 * 60 * 1000;
-const UPDATE_RELEASE_PREFIX = "https://github.com/Southbay567/tts-voice-sender/releases/";
+const UPDATE_RELEASE_PREFIXES = [
+  "https://github.com/Southbay567/TTS-Voice-Sender/releases/",
+  "https://github.com/Southbay567/tts-voice-sender/releases/",
+];
 
 function hideUpdateLink() {
   if (!els.updateLink) return;
@@ -1046,7 +1049,7 @@ function applyUpdateInfo(info) {
   }
   const version = String(info.latestVersion ?? "").trim();
   const releaseUrl = String(info.releaseUrl ?? "");
-  if (!version || !releaseUrl.startsWith(UPDATE_RELEASE_PREFIX)) {
+  if (!version || !UPDATE_RELEASE_PREFIXES.some((prefix) => releaseUrl.startsWith(prefix))) {
     hideUpdateLink();
     return;
   }

@@ -28,7 +28,7 @@ OneBot 协议端由你自己运行，本项目不打包、不安装、不修改�
 - 每次合成自动在语音开头加入固定的 **0.5 秒**前导延迟：WAV 直接写入精确静音；FishAudio 的 MP3 / OPUS 使用停顿标签。
 - OneBot v11 连接：支持 **HTTP API** 和 **正向 WebSocket**；可从 OneBot 读取群列表、私聊好友列表并关键词搜索。
 - 「仅试听」：只调用所选语音服务，在本机播放，不发送到 QQ。试听后再点「确认并发送语音」时，如果输入文字没有改变，会直接复用刚试听的音频发送，不再重复请求 TTS 合成；修改文字后才会重新合成。关闭试听播放器不影响复用；重新试听或保存设置会刷新 / 清除缓存（发送后试听缓存即用掉）。
-- **自动检查更新**：打开页面、切回标签页以及之后每 10 分钟会在后台请求 GitHub Releases 最新版本；如果比当前版本新，右上角显示蓝色「更新↑」，点击前往对应 Release 下载页；没有更新时隐藏。直连失败会自动依次尝试系统 / 环境代理（HTTP / HTTPS 与 SOCKS4 / SOCKS5）、常见本机代理端口（7890 / 7897 / 10809 / 1087）、GitHub 加速地址与 jsDelivr 等镜像仓库；成功后会把该方式保存为常用方式（`data/update-method.json`，不含代理账号密码），下次优先使用，若常用方式失效再从头尝试全部方式并更新保存。
+- **自动检查更新**：打开页面、切回标签页以及之后每 10 分钟会在后台请求 GitHub Releases 最新版本；如果比当前版本新，右上角显示蓝色「更新↑」，点击前往对应 Release 下载页；没有更新时隐藏。访问顺序固定为：**直连 GitHub → 代理连接 GitHub（环境 / 系统 / 常见本机代理端口，HTTP / HTTPS 与 SOCKS4 / SOCKS5）→ 其他 GitHub 入口（GitHub Raw main 分支 package.json、旧仓库名入口）→ GitHub 加速地址 → 镜像仓库（jsDelivr / Statically / GitMirror 等）**，同一层内并发尝试、单次 5 秒超时、总上限 30 秒。**只有直连或代理连接 GitHub 成功时才会把该方式保存为常用方式**（`data/update-method.json`，不含代理账号密码，下次优先尝试）；如果本次是靠其他 GitHub 入口 / 加速地址 / 镜像仓库获取到版本，不会保存它们，下次仍会从直连开始按上述顺序尝试（旧版本保存过的镜像 / 加速地址记录会在启动时被忽略并清理）。常用方式失效时会按该顺序重新尝试，成功后再更新保存。
 - 密钥只保存在本机 `data/config.json`，网页服务默认只监听 `127.0.0.1`。
 
 ## 支持的语音服务
@@ -231,7 +231,7 @@ npm start
 - 里面会以明文保存各语音服务的 API Key、OneBot Access Token 等本机配置，请不要把该文件发给别人或提交到 Git。
 - 从旧版（仅 Fish Audio）升级时，旧配置里的 `fish` 字段会在读取时自动迁移为 `tts.providers.fishaudio`，无需手动修改；下次保存后会写入新结构。
 - 页面服务只监听 `127.0.0.1`，不会把密钥发送到前端；设置接口返回的只是「是否已保存」状态。
-- 自动更新检查只会向 GitHub / 代理 / 加速地址 / 镜像 CDN 请求公开版本信息，不上传任何本地配置或密钥；常用获取方式保存在 `data/update-method.json`（只含方式标识，不含代理账号密码）。
+- 自动更新检查只会向 GitHub / 代理 / 加速地址 / 镜像 CDN 请求公开版本信息，不上传任何本地配置或密钥；常用获取方式保存在 `data/update-method.json`（只含方式标识，不含代理账号密码；只有直连 GitHub 或代理连接 GitHub 成功才会写入）。
 - 本项目不会保存发送历史，也不会把输入文字写入日志；日志只记录目标、服务商、字数、音频大小和耗时。
 - 要重置全部配置：停止程序后删除 `data/config.json`。
 
@@ -280,7 +280,7 @@ node scripts/build-release.mjs --node-exe "C:\path\to\node.exe"
 - OneBot HTTP 调用、Bearer Token 回退、WebSocket 调用
 - `record` 语音段与 `base64://` 音频数据（默认 WAV）编码
 - 从保存配置到测试连接、试听、发送、切换服务商的端到端链路（含试听音频复用直接发送）
-- 自动更新：版本比较、直连 / 代理 / 镜像 / 加速地址回退、常用方式持久化与失效回退、缓存与并发去重
+- 自动更新：版本比较、直连 → 代理 → 其他 GitHub 入口 → GitHub 加速地址 → 镜像仓库逐层回退、仅直连 / 代理保存常用方式、旧非直连记录清理、缓存与并发去重
 
 ## 目录结构
 
@@ -317,7 +317,7 @@ tts-voice-sender/
 │  │  └─ custom.mjs      自定义 TTS（通用 HTTP 模板）
 │  ├─ wav.mjs            WAV 前导静音与 PCM 封装
 │  ├─ onebot.mjs         OneBot HTTP / WebSocket 客户端
-│  ├─ update.mjs         自动更新检测（GitHub API / 代理 / 镜像 / 加速回退 + 常用方式）
+│  ├─ update.mjs         自动更新检测（直连 → 代理 → 其他 GitHub 入口 → 加速 → 镜像；仅直连 / 代理保存常用方式）
 │  ├─ socks.mjs          SOCKS4 / SOCKS5 代理 HTTP 传输与 socksFetch
 │  └─ errors.mjs         统一错误结构
 ├─ test/                 Node 内置测试
