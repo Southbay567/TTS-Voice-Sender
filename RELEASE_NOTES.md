@@ -1,4 +1,4 @@
-# TTS Voice Sender v1.5.2
+# TTS Voice Sender v1.5.3
 
 输入文字 → 任选一家 TTS 服务合成语音 → 通过 OneBot v11 发送到指定群聊 / 私聊。
 
@@ -8,8 +8,8 @@
 
 | 压缩包 | 需要安装 Node.js？ | 适用平台 | 使用方式 |
 | --- | --- | --- | --- |
-| `tts-voice-sender-v1.5.2-win-x64-with-node.zip` | **不需要**（已内置 Node.js 22 LTS） | 64 位 Windows 10 / 11 | 解压后双击 `start.cmd` 即可使用 |
-| `tts-voice-sender-v1.5.2-no-node.zip` | **需要** Node.js 22 或更高版本 | Windows / macOS / Linux | 先安装 Node.js 22+；Windows 双击 `start.cmd`，macOS / Linux 运行 `./start.sh` 或 `npm start` |
+| `tts-voice-sender-v1.5.3-win-x64-with-node.zip` | **不需要**（已内置 Node.js 22 LTS） | 64 位 Windows 10 / 11 | 解压后双击 `start.cmd` 即可使用 |
+| `tts-voice-sender-v1.5.3-no-node.zip` | **需要** Node.js 22 或更高版本 | Windows / macOS / Linux | 先安装 Node.js 22+；Windows 双击 `start.cmd`，macOS / Linux 运行 `./start.sh` 或 `npm start` |
 
 - 两个包都已经包含运行所需的 `node_modules` 依赖，**不需要再执行 `npm install`**。
 - 不想安装 Node.js 的 Windows 用户，请直接下载 `win-x64-with-node` 版。
@@ -26,7 +26,7 @@
 - ✅ **已通过自动化测试**：SOCKS4 / SOCKS4a / SOCKS5 代理（本地模拟 SOCKS 代理服务器 + HTTP 目标，含用户名密码认证、域名代理解析、重定向、二进制响应、取消中止，以及 FishAudio 经 SOCKS5 代理合成），尚未用真实 SOCKS 代理服务实测。
 - 欢迎把实测通过的服务 / 协议端组合反馈到 Issue，帮助完善这份列表。
 
-## 本次内容（v1.5.2）
+## 本次内容（v1.5.3）
 
 - **更新检查顺序与常用方式调整**：检查更新改为严格按「直连 GitHub → 代理连接 GitHub → 其他 GitHub 入口（GitHub Raw main / 旧仓库名入口）→ GitHub 加速地址 → 镜像仓库」逐层尝试，同一层内并发；镜像仓库只在前面全部失败后才用，不再出现保存了镜像方式后每次都很慢的问题。**只有直连或代理连接 GitHub 成功才保存为常用方式**；靠其他 GitHub 入口 / 加速地址 / 镜像获取到版本时不保存，下次仍从直连开始尝试；旧版本保存过的镜像 / 加速地址记录启动时会被忽略并清理。同时把更新仓库地址改为改名后的 `Southbay567/TTS-Voice-Sender`（旧仓库名仍作为兜底入口）。
 - **历史记录弹层固定紧凑高度 + 独立下拉滚动**：主页目标横幅的「历史」弹层改为固定紧凑高度（260px，头部与间距同步收紧；超出视口时自动缩小），头部固定，群聊和私聊列表各自在内部纵向滚动（细滚动条），历史记录很多时不会再超出弹层、被下方内容或页面遮挡，也无法点到最后几条的问题已修复。
