@@ -319,6 +319,53 @@ export function createApp({
         return;
       }
 
+      if (pathname === "/api/synthesize" && req.method === "POST") {
+        // 只负责语音合成（队列可以并发调用多个请求）；真正的 OneBot 发送由 /api/send 单独串行完成。
+        const abortController = new AbortController();
+        const onResponseClose = () => {
+          if (!res.writableEnded) abortController.abort();
+        };
+        res.on("close", onResponseClose);
+        try {
+          const body = await readJsonBody(req);
+          const text = prepareText(body?.text);
+          const config = store.get();
+          const view = publicConfig(config);
+          if (!view.tts?.ready) {
+            throw new AppError(`请先完成语音设置：${view.tts?.missing?.join("、") || "语音服务配置"}`, {
+              status: 400,
+              code: "CONFIG_INCOMPLETE",
+            });
+          }
+          const startedAt = Date.now();
+          const speech = await synthesizeSpeech({
+            ttsConfig: config.tts,
+            text,
+            ...ttsOptions,
+            signal: abortController.signal,
+          });
+          if (abortController.signal.aborted) return;
+          const synthMs = Date.now() - startedAt;
+          sendJson(res, 200, {
+            ok: true,
+            audio: speech.audio.toString("base64"),
+            mimeType: speech.mimeType,
+            format: speech.format,
+            audioBytes: speech.audio.length,
+            synthMs,
+          });
+        } catch (error) {
+          if (abortController.signal.aborted) {
+            logger.info?.("[synthesize] cancelled: client closed the connection");
+            return;
+          }
+          throw error;
+        } finally {
+          res.off("close", onResponseClose);
+        }
+        return;
+      }
+
       if (pathname === "/api/send" && req.method === "POST") {
         // 排队：等待前一条发送结束后再开始本条，而不是直接拒绝并发请求。
         const previous = sendChain;

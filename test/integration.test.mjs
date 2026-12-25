@@ -723,6 +723,129 @@ test("流式失败阶段：TTS 失败标记 synthesizing，OneBot 发送失败�
   }
 });
 
+test("并发合成接口：/api/synthesize 支持并发请求、返回 Base64 音频并可取消上游合成", async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "tts-sender-synth-"));
+  const configPath = path.join(tempDir, "config.json");
+  const audioBytes = makeWav(Buffer.from([4, 3, 2, 1]));
+  let mode = "concurrent";
+  let active = 0;
+  let maxActive = 0;
+  let ttsRequests = 0;
+  let upstreamAborted = false;
+  let openGate;
+  const gate = new Promise((resolve) => {
+    openGate = resolve;
+  });
+  let bothReached;
+  const bothStarted = new Promise((resolve) => {
+    bothReached = resolve;
+  });
+  let hangReached;
+  const hangStarted = new Promise((resolve) => {
+    hangReached = resolve;
+  });
+
+  const ttsServer = http.createServer(async (req, res) => {
+    ttsRequests += 1;
+    await readBody(req);
+    if (mode === "fail") {
+      res.writeHead(402, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ message: "余额不足" }));
+      return;
+    }
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    if (mode === "concurrent") {
+      if (active >= 2) bothReached();
+      await gate;
+      active -= 1;
+      res.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": audioBytes.length });
+      res.end(audioBytes);
+      return;
+    }
+    if (mode === "hang") {
+      res.on("close", () => {
+        if (!res.writableEnded) {
+          active -= 1;
+          upstreamAborted = true;
+        }
+      });
+      hangReached();
+    }
+  });
+
+  const ttsUrl = await listen(ttsServer);
+  const app = createApp({ configPath, logger: { info() {}, error() {} } });
+  const appUrl = await listen(app.server);
+  const postSynth = (text, init = {}) =>
+    fetch(`${appUrl}/api/synthesize`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+      ...init,
+    });
+
+  try {
+    let response = await fetch(`${appUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tts: {
+          provider: "fishaudio",
+          providers: {
+            fishaudio: { baseUrl: ttsUrl, apiKey: "fish-key", referenceId: "voice-ref", model: "s3-pro-free", format: "wav" },
+          },
+        },
+        onebot: { transport: "http", httpUrl: "http://127.0.0.1:1", targetType: "group", targetId: "123456", targetName: "测试群" },
+      }),
+    });
+    assert.equal(response.status, 200);
+
+    // 1) 两个合成请求同时到达 TTS 上游，而不是等前一个结束。
+    const pendingA = postSynth("并发合成 A");
+    const pendingB = postSynth("并发合成 B");
+    await bothStarted;
+    assert.ok(maxActive >= 2, `应同时进行至少 2 个合成请求，实际 ${maxActive}`);
+    openGate();
+    const [responseA, responseB] = await Promise.all([pendingA, pendingB]);
+    assert.equal(responseA.status, 200);
+    assert.equal(responseB.status, 200);
+    for (const res of [responseA, responseB]) {
+      const payload = await res.json();
+      assert.equal(payload.ok, true);
+      assert.equal(payload.mimeType, "audio/wav");
+      assert.equal(typeof payload.synthMs, "number");
+      const synthesized = Buffer.from(payload.audio, "base64");
+      assert.equal(synthesized.subarray(0, 4).toString("ascii"), "RIFF");
+      assert.ok(synthesized.length > audioBytes.length, "应包含 0.5 秒前导静音");
+      assert.deepEqual([...getWavData(synthesized).data.subarray(-4)], [4, 3, 2, 1]);
+    }
+    assert.ok(ttsRequests >= 2);
+
+    // 2) 合成失败返回可读错误。
+    mode = "fail";
+    let failed = await postSynth("合成失败");
+    assert.equal(failed.status, 502);
+    let errorPayload = await failed.json();
+    assert.equal(errorPayload.error.code, "TTS_PAYMENT_REQUIRED");
+
+    // 3) 前端中止请求时，服务端会取消上游 TTS 请求。
+    mode = "hang";
+    const controller = new AbortController();
+    const pendingCancel = postSynth("取消合成", { signal: controller.signal }).catch(() => null);
+    await hangStarted;
+    controller.abort();
+    await pendingCancel;
+    const deadline = Date.now() + 3000;
+    while (!upstreamAborted && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(upstreamAborted, true, "客户端中止后应同时中止上游 TTS 请求");
+  } finally {
+    await close(app.server);
+    await close(ttsServer);
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("自动更新接口：返回是否有新版本并缓存检测结果", async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "tts-sender-update-"));
   const configPath = path.join(tempDir, "config.json");

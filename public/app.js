@@ -1981,6 +1981,7 @@ const QUEUE_STATUS_LABELS = {
   synthesizing: "合成中",
   sending: "发送中",
   retrying: "重试中",
+  ready: "待发送",
   done: "已发送",
   error: "失败",
   skipped: "已跳过",
@@ -2005,7 +2006,60 @@ const sleep = (ms, signal) =>
     const timer = setTimeout(finish, ms);
     signal?.addEventListener("abort", finish, { once: true });
   });
-const isWaitingQueueItem = (item) => item.status === "queued" || item.status === "paused";
+const isWaitingQueueItem = (item) => item.status === "queued" || item.status === "paused" || item.status === "ready";
+const isActiveQueueItem = (item) =>
+  item.status === "synthesizing" || item.status === "retrying" || item.status === "sending";
+const isSynthActiveItem = (item) => item.status === "synthesizing" || item.status === "retrying";
+let sendLoopRunning = false;
+
+async function synthesizeAudioForQueue(text, signal) {
+  const response = await fetch("/api/synthesize", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+    signal,
+  });
+  const contentType = String(response.headers.get("content-type") ?? "");
+  const data = contentType.includes("application/json") ? await response.json().catch(() => null) : null;
+  if (!response.ok) {
+    const error = new Error(data?.error?.message || `语音合成失败（${response.status}）`);
+    error.code = data?.error?.code ?? "TTS_FAILED";
+    error.stage = "synthesizing";
+    throw error;
+  }
+  if (!data?.audio || typeof data.audio !== "string") {
+    const error = new Error("服务器未返回合成后的音频");
+    error.code = "TTS_BAD_RESPONSE";
+    error.stage = "synthesizing";
+    throw error;
+  }
+  return { base64: data.audio, mimeType: data.mimeType || "audio/wav", synthMs: Number(data.synthMs) || 0 };
+}
+
+function updateStepsForQueue() {
+  const sending = state.queue.some((item) => item.status === "sending");
+  const synthesizing = state.queue.some(isSynthActiveItem);
+  const hasReady = state.queue.some((item) => item.status === "ready");
+  resetSteps();
+  setStep(els.stepInput, "done");
+  if (sending) {
+    setStep(els.stepSynth, "done");
+    setStep(els.stepSend, "active");
+  } else if (synthesizing) {
+    setStep(els.stepSynth, "active");
+  } else if (hasReady) {
+    setStep(els.stepSynth, "done");
+  }
+}
+
+function syncQueueState() {
+  state.processing =
+    !state.queuePaused &&
+    state.queue.some((item) => ["queued", "synthesizing", "retrying", "ready", "sending"].includes(item.status));
+  setBusyControls();
+  renderQueue();
+  if (state.processing) updateStepsForQueue();
+}
 
 function renderQueue() {
   const items = state.queue;
@@ -2022,19 +2076,32 @@ function renderQueue() {
   const done = items.filter((item) => item.status === "done").length;
   const failed = items.filter((item) => item.status === "error").length;
   const skipped = items.filter((item) => item.status === "skipped").length;
-  const pauseRequested = state.pauseRequested && state.processing && pending > 0;
+  const sendingItem = items.find((item) => item.status === "sending") ?? null;
+  const synthItems = items.filter(isSynthActiveItem);
+  const pauseRequested = state.pauseRequested && state.processing && !state.queuePaused;
   const pausedWaiting = items.find((item) => item.status === "paused") ?? null;
 
-  // 「暂停队列」只在处理中且后面还有排队条目时显示（优雅暂停：当前条完成后暂停）。
-  els.queuePauseBtn.hidden = !(state.processing && pending > 0 && !state.queuePaused);
+  els.queuePauseBtn.hidden = !(state.processing && !state.queuePaused);
   els.queuePauseBtn.disabled = pauseRequested;
-  els.queuePauseBtn.textContent = pauseRequested ? "当前条完成后暂停…" : "暂停队列";
+  els.queuePauseBtn.textContent = pauseRequested ? "等待进行中的任务完成后暂停…" : "暂停队列";
 
   let summary;
   if (state.processing) {
-    const currentIndex = items.findIndex((item) => item.id === state.currentQueueId);
-    const current = currentIndex >= 0 ? `第 ${currentIndex + 1} / ${items.length} 条` : "";
-    summary = `正在处理${current}${pending > 0 ? ` · 还有 ${pending} 条排队` : ""}${pauseRequested ? " · 将在当前条完成后暂停" : ""}`;
+    const parts = [];
+    if (sendingItem) {
+      const sendingIndex = items.indexOf(sendingItem);
+      parts.push(`正在发送第 ${sendingIndex + 1} / ${items.length} 条`);
+    }
+    if (synthItems.length > 0) {
+      parts.push(sendingItem ? `另有 ${synthItems.length} 条正在合成` : `正在并发合成 ${synthItems.length} 条`);
+    }
+    if (!sendingItem && synthItems.length === 0) {
+      const readyCount = items.filter((item) => item.status === "ready").length;
+      parts.push(readyCount > 0 ? `已合成 ${readyCount} 条，等待发送` : "正在处理");
+    }
+    if (pending > 0) parts.push(`还有 ${pending} 条等待`);
+    if (pauseRequested) parts.push("将在进行中的任务完成后暂停");
+    summary = parts.join(" · ") || "正在处理";
   } else if (state.queuePaused) {
     if (state.pausedItemId) {
       const pausedIndex = items.findIndex((item) => item.id === state.pausedItemId);
@@ -2061,7 +2128,7 @@ function renderQueue() {
     const pausedItem = items.find((item) => item.id === state.pausedItemId) ?? items.find((item) => item.status === "error");
     if (pausedItem) {
       if (pausedItem.failureStage === "sending") {
-        const canReuse = Boolean(pausedItem.audioBase64 || pausedItem.audioBlob);
+        const canReuse = Boolean(pausedItem.audioBase64);
         els.queuePausedText.textContent =
           `「${pausedItem.text}」发送失败：${pausedItem.error || "发送失败"}。OneBot 发送失败不会自动重试，` +
           (canReuse ? "点击「重试此条」会直接使用已生成的语音重新发送，或选择跳过并继续。" : "请选择重试此条或跳过并继续。");
@@ -2087,24 +2154,19 @@ function renderQueue() {
 
   els.queueList.innerHTML = items
     .map((item, index) => {
-      const baseLabel =
-        item.status === "retrying"
-          ? `重试中（${item.retryCount}/${MAX_AUTO_RETRIES}）`
-          : QUEUE_STATUS_LABELS[item.status] ?? item.status;
+      let baseLabel = QUEUE_STATUS_LABELS[item.status] ?? item.status;
+      if (item.status === "retrying") baseLabel = `重试中（${item.retryCount}/${MAX_AUTO_RETRIES}）`;
+      else if (item.status === "synthesizing" && item.attempts > 1) baseLabel = "合成中（重试）";
       const label = item.abortAction === "delete" ? "删除中…" : item.abortAction === "pause" ? "暂停中…" : baseLabel;
       const tip = item.status === "error" && item.error ? `${item.text}\n失败原因：${item.error}` : item.text;
-      const isCurrent =
-        state.processing &&
-        item.id === state.currentQueueId &&
-        ["synthesizing", "sending", "retrying"].includes(item.status);
       let actions = "";
-      if (isCurrent) {
-        const busy = item.abortAction ? " disabled" : "";
+      if (isActiveQueueItem(item) && !item.abortAction) {
         actions =
-          `<button type="button" class="queue-item-pause" data-pause-id="${item.id}" title="强制暂停正在处理的这条语音，并自动暂停整个发送队列"${busy}>暂停</button>` +
-          `<button type="button" class="queue-item-del" data-remove-id="${item.id}" title="强制删除正在处理的这条语音，并自动暂停整个发送队列"${busy}>删除</button>`;
-      } else if (item.status === "queued" || item.status === "paused") {
-        actions = `<button type="button" class="queue-item-del" data-remove-id="${item.id}" title="${item.status === "paused" ? "从队列中删除这条已暂停的消息" : "从队列中删除这条排队消息"}">删除</button>`;
+          `<button type="button" class="queue-item-pause" data-pause-id="${item.id}" title="强制暂停这条语音的合成 / 发送，并自动暂停整个发送队列">暂停</button>` +
+          `<button type="button" class="queue-item-del" data-remove-id="${item.id}" title="强制删除这条语音的合成 / 发送，并自动暂停整个发送队列">删除</button>`;
+      } else if (item.status === "queued" || item.status === "paused" || item.status === "ready") {
+        const deleteTitle = item.status === "ready" ? "从队列中删除这条已合成待发送的消息" : item.status === "paused" ? "从队列中删除这条已暂停的消息" : "从队列中删除这条排队消息";
+        actions = `<button type="button" class="queue-item-del" data-remove-id="${item.id}" title="${deleteTitle}">删除</button>`;
       }
       return (
         `<li class="queue-item" data-status="${escapeAttr(item.status)}" title="${escapeAttr(tip)}">` +
@@ -2117,248 +2179,241 @@ function renderQueue() {
     })
     .join("");
 }
-async function processQueue() {
-  if (state.processing || state.queuePaused) return;
-  state.processing = true;
-  setBusyControls();
-  renderQueue();
 
-  try {
-    while (!state.queuePaused && !state.pauseRequested) {
-      const item = state.queue.find((entry) => entry.status === "queued");
-      if (!item) break;
+function abortAndResetItem(item) {
+  const controller = item.controller;
+  item.controller = null;
+  if (controller && !controller.signal.aborted) controller.abort();
+  item.abortAction = "";
+  item.status = "queued";
+  item.error = "";
+  item.failureStage = "";
+  item.attempts = 0;
+  item.retryCount = 0;
+}
 
-      state.currentQueueId = item.id;
-      item.attempts = 0;
-      item.retryCount = 0;
+function pauseQueueForFailure(item) {
+  state.queuePaused = true;
+  state.pausedItemId = item.id;
+  state.pauseRequested = false;
+  state.currentQueueId = null;
+  state.currentAbort = null;
+  for (const other of state.queue) {
+    if (other === item) continue;
+    if (isActiveQueueItem(other)) abortAndResetItem(other);
+  }
+  resetSteps();
+  setStep(els.stepInput, "done");
+  if (item.failureStage === "sending") {
+    setStep(els.stepSynth, "done");
+    setStep(els.stepSend, "error");
+    const reusesAudio = Boolean(item.audioBase64);
+    showFeedback(
+      "error",
+      "语音发送失败，队列已暂停",
+      `${item.error}（OneBot 发送失败不会自动重试${reusesAudio ? "，点击「重试此条」会直接使用已生成的语音重新发送" : ""}；也可以选择「跳过并继续」）`,
+    );
+    showToast("语音发送失败，发送队列已暂停");
+  } else {
+    setStep(els.stepSynth, "error");
+    showFeedback(
+      "error",
+      "语音合成失败，队列已暂停",
+      `${item.error}（语音合成失败已自动重试 ${MAX_AUTO_RETRIES} 次仍失败，请在发送队列中选择「重试此条」或「跳过并继续」）`,
+    );
+    showToast("语音合成失败，发送队列已暂停");
+  }
+  syncQueueState();
+}
+
+function maybeFinalizePauseRequest() {
+  if (!state.pauseRequested || state.queuePaused) return false;
+  const busy = state.queue.some(isActiveQueueItem);
+  if (busy) return false;
+  state.pauseRequested = false;
+  state.queuePaused = true;
+  state.pausedItemId = null;
+  const remaining = state.queue.filter(isWaitingQueueItem).length;
+  if (remaining > 0) showToast(`队列已手动暂停，还有 ${remaining} 条等待发送`);
+  syncQueueState();
+  return true;
+}
+
+function startSynthesis(item) {
+  item.attempts = 0;
+  item.retryCount = 0;
+  item.error = "";
+  item.failureStage = "";
+  item.abortAction = "";
+  item.status = "synthesizing";
+  void runSynthesis(item);
+}
+
+async function runSynthesis(item) {
+  while (true) {
+    if (state.queuePaused || state.pauseRequested) {
+      if (item.status !== "paused") {
+        item.status = "queued";
+        item.attempts = 0;
+        item.retryCount = 0;
+      }
+      return;
+    }
+    item.attempts += 1;
+    item.status = "synthesizing";
+    item.error = "";
+    const controller = new AbortController();
+    item.controller = controller;
+    renderQueue();
+    if (state.processing) updateStepsForQueue();
+
+    try {
+      const audio = await synthesizeAudioForQueue(item.text, controller.signal);
+      if (controller.signal.aborted || item.controller !== controller) return;
+      item.controller = null;
+      item.audioBase64 = audio.base64;
+      item.audioMimeType = audio.mimeType || "audio/wav";
+      item.audioSource = "generated";
       item.error = "";
       item.failureStage = "";
-      item.abortAction = "";
-      let result = null;
-      let failure = null;
-      let failureStage = "";
-      let cancelled = false;
-
-      // 初次尝试 + 最多 MAX_AUTO_RETRIES 次自动重试（仅语音合成失败会重试）。
-      while (true) {
-        const hasCachedAudio = Boolean(item.audioBlob || item.audioBase64);
-        item.attempts += 1;
-        item.status = item.attempts > 1 ? "retrying" : hasCachedAudio ? "sending" : "synthesizing";
-        renderQueue();
-
-        closePreview();
-        hideFeedback();
-        resetSteps();
-        setStep(els.stepInput, "done");
-        setStep(els.stepSynth, hasCachedAudio ? "done" : "active");
-        setStep(els.stepSend, hasCachedAudio ? "active" : "idle");
-        setBusyControls();
-
-        result = null;
-        failure = null;
-        const controller = new AbortController();
-        state.currentAbort = controller;
-        let attemptStage = hasCachedAudio ? "sending" : "synthesizing";
-        try {
-          // 复用试听音频或上一次已合成的语音：只做一次 Base64 转换，重试时直接发送，不再请求 TTS 合成。
-          let audioPayload = null;
-          if (item.audioBlob) {
-            if (!item.audioBase64) item.audioBase64 = await blobToBase64(item.audioBlob);
-            if (!item.audioMimeType) item.audioMimeType = item.audioBlob.type || "audio/wav";
-            if (!item.audioSource) item.audioSource = "preview";
-          }
-          if (item.audioBase64) {
-            audioPayload = { base64: item.audioBase64, mimeType: item.audioMimeType || "audio/wav" };
-          }
-          if (item.abortAction || controller.signal.aborted) {
-            cancelled = true;
-          } else {
-            result = await sendWithProgress(
-              item.text,
-              (event) => {
-                if (controller.signal.aborted || item.abortAction) return;
-                if (event.type === "progress" && event.stage === "synthesizing") {
-                  attemptStage = "synthesizing";
-                  setStep(els.stepInput, "done");
-                  setStep(els.stepSynth, "active");
-                  setStep(els.stepSend, "idle");
-                  if (item.status !== "synthesizing") {
-                    item.status = "synthesizing";
-                    renderQueue();
-                  }
-                } else if (event.type === "progress" && event.stage === "sending") {
-                  attemptStage = "sending";
-                  if (typeof event.audio === "string" && event.audio) {
-                    if (!item.audioBase64) item.audioBase64 = event.audio;
-                    if (!item.audioMimeType) item.audioMimeType = event.mimeType || "audio/wav";
-                    if (!item.audioSource) item.audioSource = "generated";
-                  }
-                  setStep(els.stepInput, "done");
-                  setStep(els.stepSynth, "done");
-                  setStep(els.stepSend, "active");
-                  item.status = "sending";
-                  renderQueue();
-                }
-              },
-              controller.signal,
-              audioPayload,
-            );
-          }
-        } catch (error) {
-          failure = error;
-        } finally {
-          if (state.currentAbort === controller) state.currentAbort = null;
-        }
-
-        if (cancelled) break;
-        if (!failure) break;
-        if (item.abortAction || controller.signal.aborted) {
-          cancelled = true;
-          break;
-        }
-        failureStage = String(failure.stage || attemptStage || "synthesizing");
-        item.error = failure.message || (failureStage === "sending" ? "发送失败" : "合成失败");
-        item.failureStage = failureStage;
-        // OneBot 发送失败不自动重试；只有语音合成失败才自动重试。
-        if (failureStage !== "synthesizing" || item.attempts > MAX_AUTO_RETRIES) break;
-
+      item.status = "ready";
+      pumpQueue();
+      return;
+    } catch (error) {
+      if (controller.signal.aborted || item.controller !== controller) return;
+      item.controller = null;
+      item.error = error?.message || "语音合成失败";
+      item.failureStage = "synthesizing";
+      if (item.attempts <= MAX_AUTO_RETRIES) {
         item.retryCount = item.attempts;
         item.status = "retrying";
-        setStep(els.stepSynth, "error");
+        renderQueue();
         showFeedback(
           "info",
           "语音合成失败，正在自动重试",
           `${item.error} · ${Math.round(RETRY_DELAY_MS / 100) / 10} 秒后进行第 ${item.attempts} 次自动重试（最多 ${MAX_AUTO_RETRIES} 次）`,
         );
-        renderQueue();
-        const retryController = new AbortController();
-        state.currentAbort = retryController;
-        await sleep(RETRY_DELAY_MS, retryController.signal);
-        if (state.currentAbort === retryController) state.currentAbort = null;
-        if (item.abortAction || retryController.signal.aborted) {
-          cancelled = true;
-          break;
-        }
-      }
-
-      state.currentQueueId = null;
-      state.currentAbort = null;
-
-      if (cancelled) {
-        const action = item.abortAction || "pause";
-        item.abortAction = "";
-        const preview = item.text.length > 14 ? `${item.text.slice(0, 14)}…` : item.text;
-        if (action === "delete") {
-          const index = state.queue.indexOf(item);
-          if (index >= 0) state.queue.splice(index, 1);
-          const remaining = state.queue.filter(isWaitingQueueItem).length;
-          state.pauseRequested = false;
-          state.pausedItemId = null;
-          resetSteps();
-          hideFeedback();
-          if (remaining > 0) {
-            state.queuePaused = true;
-            showFeedback(
-              "info",
-              "已删除正在处理的语音，发送队列已暂停",
-              `「${preview}」已从队列删除，后面还有 ${remaining} 条等待发送。点击「继续发送」可继续处理后面的消息。`,
-            );
-            showToast(`已删除正在处理的语音，队列已暂停（还有 ${remaining} 条）`);
-          } else {
-            state.queuePaused = false;
-            showToast("已删除正在处理的语音");
-          }
-        } else {
-          item.status = "paused";
-          item.error = "";
-          item.failureStage = "";
+        syncQueueState();
+        const sleepController = new AbortController();
+        item.controller = sleepController;
+        await sleep(RETRY_DELAY_MS, sleepController.signal);
+        if (sleepController.signal.aborted || item.controller !== sleepController) return;
+        item.controller = null;
+        if (state.queuePaused || state.pauseRequested) {
+          item.status = "queued";
           item.attempts = 0;
           item.retryCount = 0;
-          state.queuePaused = true;
-          state.pauseRequested = false;
-          state.pausedItemId = null;
-          resetSteps();
-          hideFeedback();
-          const others = state.queue.filter(isWaitingQueueItem).length - 1;
-          showFeedback(
-            "info",
-            "当前语音已强制暂停，发送队列已暂停",
-            `「${preview}」的合成/发送已中止并保留在队列中${others > 0 ? `，后面还有 ${others} 条等待` : ""}。点击「继续发送」会重新处理这条消息，也可以删除它或清空排队。`,
-          );
-          showToast("已强制暂停当前语音，发送队列已暂停");
+          renderQueue();
+          maybeFinalizePauseRequest();
+          return;
         }
-        break;
+        continue;
       }
-
-      if (failure) {
-        item.status = "error";
-        item.failureStage = failureStage || item.failureStage || "";
-        if (failureStage === "sending") {
-          setStep(els.stepSynth, "done");
-          setStep(els.stepSend, "error");
-        } else if (els.stepSynth.dataset.state === "active") {
-          setStep(els.stepSynth, "error");
-        } else {
-          setStep(els.stepSend, "error");
-        }
-        state.queuePaused = true;
-        state.pausedItemId = item.id;
-        setBusyControls();
-        renderQueue();
-        if (failureStage === "sending") {
-          const reusesAudio = Boolean(item.audioBase64 || item.audioBlob);
-          showFeedback(
-            "error",
-            "语音发送失败，队列已暂停",
-            `${item.error}（OneBot 发送失败不会自动重试${reusesAudio ? "，点击「重试此条」会直接使用已生成的语音重新发送" : ""}；也可以选择「跳过并继续」）`,
-          );
-          showToast("语音发送失败，发送队列已暂停");
-        } else {
-          showFeedback(
-            "error",
-            "语音合成失败，队列已暂停",
-            `${item.error}（语音合成失败已自动重试 ${MAX_AUTO_RETRIES} 次仍失败，请在发送队列中选择「重试此条」或「跳过并继续」）`,
-          );
-          showToast("语音合成失败，发送队列已暂停");
-        }
-        break;
-      }
-
-      item.status = "done";
-      item.error = "";
-      item.failureStage = "";
-      setStep(els.stepInput, "done");
-      setStep(els.stepSynth, "done");
-      setStep(els.stepSend, "done");
-      showFeedback("success", "语音发送成功", describeSuccess(result, item));
-      showToast("语音已发送");
-      item.audioBase64 = "";
-      item.audioBlob = null;
-      setStatus(els.onebotStatus, els.onebotStatusText, "ok", "OneBot 已连接");
+      item.status = "error";
       renderQueue();
-    }
-  } finally {
-    state.processing = false;
-    state.currentQueueId = null;
-    state.currentAbort = null;
-    if (state.pauseRequested) {
-      state.pauseRequested = false;
-      const remaining = state.queue.filter((entry) => entry.status === "queued").length;
-      if (remaining > 0 && !state.queuePaused) {
-        state.queuePaused = true;
-        state.pausedItemId = null;
-        showToast(`队列已手动暂停，还有 ${remaining} 条等待发送`);
-      }
-    }
-    setBusyControls();
-    renderQueue();
-    if (!state.queuePaused) {
-      const failedCount = state.queue.filter((entry) => entry.status === "error").length;
-      if (failedCount > 0 && state.queue.length > 1) {
-        showToast(`发送队列处理完成，${failedCount} 条失败`);
-      }
+      pauseQueueForFailure(item);
+      return;
     }
   }
+}
+
+function pumpSynthesis() {
+  if (state.queuePaused || state.pauseRequested) return;
+  for (const item of state.queue) {
+    if (item.status !== "queued" || item.controller) continue;
+    if (item.audioBase64) {
+      item.status = "ready";
+      continue;
+    }
+    startSynthesis(item);
+  }
+}
+
+async function pumpSendLoop() {
+  if (sendLoopRunning || state.queuePaused || state.pauseRequested) return;
+  const next = state.queue.find((item) => item.status !== "done" && item.status !== "skipped");
+  if (!next || next.status !== "ready") return;
+
+  sendLoopRunning = true;
+  state.currentQueueId = next.id;
+  next.status = "sending";
+  next.error = "";
+  next.failureStage = "";
+  next.abortAction = "";
+  const controller = new AbortController();
+  next.controller = controller;
+  state.currentAbort = controller;
+  hideFeedback();
+  setBusyControls();
+  renderQueue();
+  updateStepsForQueue();
+
+  let continueAfter = false;
+  try {
+    const result = await sendWithProgress(
+      next.text,
+      (event) => {
+        if (controller.signal.aborted || next.controller !== controller) return;
+        if (event.type === "progress" && event.stage === "sending") {
+          next.status = "sending";
+          renderQueue();
+          updateStepsForQueue();
+        }
+      },
+      controller.signal,
+      { base64: next.audioBase64, mimeType: next.audioMimeType || "audio/wav" },
+    );
+    if (controller.signal.aborted || next.controller !== controller) {
+      continueAfter = true;
+      return;
+    }
+    next.controller = null;
+    next.status = "done";
+    next.error = "";
+    next.failureStage = "";
+    const feedbackText = describeSuccess(result, next);
+    next.audioBase64 = "";
+    next.audioBlob = null;
+    setStep(els.stepInput, "done");
+    setStep(els.stepSynth, "done");
+    setStep(els.stepSend, "done");
+    showFeedback("success", "语音发送成功", feedbackText);
+    showToast("语音已发送");
+    setStatus(els.onebotStatus, els.onebotStatusText, "ok", "OneBot 已连接");
+    continueAfter = true;
+  } catch (error) {
+    if (controller.signal.aborted || next.controller !== controller) {
+      continueAfter = true;
+      return;
+    }
+    next.controller = null;
+    next.status = "error";
+    next.error = error?.message || "发送失败";
+    next.failureStage = "sending";
+    pauseQueueForFailure(next);
+    return;
+  } finally {
+    sendLoopRunning = false;
+    if (state.currentQueueId === next.id) state.currentQueueId = null;
+    if (state.currentAbort === controller) state.currentAbort = null;
+    if (continueAfter && !state.queuePaused) queueMicrotask(() => pumpQueue());
+    syncQueueState();
+  }
+}
+
+function pumpQueue() {
+  if (state.queuePaused) {
+    syncQueueState();
+    return;
+  }
+  if (state.pauseRequested) {
+    if (maybeFinalizePauseRequest()) return;
+  } else {
+    pumpSynthesis();
+  }
+  if (!state.pauseRequested) void pumpSendLoop();
+  if (state.pauseRequested && maybeFinalizePauseRequest()) return;
+  syncQueueState();
 }
 
 function handleQueueRetry() {
@@ -2367,44 +2422,56 @@ function handleQueueRetry() {
     state.queue.find((entry) => entry.id === state.pausedItemId) ?? state.queue.find((entry) => entry.status === "error");
   state.queuePaused = false;
   state.pausedItemId = null;
+  state.pauseRequested = false;
   if (item) {
     item.status = "queued";
     item.error = "";
     item.failureStage = "";
     item.attempts = 0;
     item.retryCount = 0;
-    renderQueue();
-    setBusyControls();
-    void processQueue();
+    item.abortAction = "";
+    item.controller = null;
+    hideFeedback();
+    resetSteps();
+    pumpQueue();
     return;
   }
-  renderQueue();
-  setBusyControls();
+  syncQueueState();
 }
 
 function handleQueueSkip() {
   if (state.processing || !state.queuePaused) return;
   const item =
     state.queue.find((entry) => entry.id === state.pausedItemId) ?? state.queue.find((entry) => entry.status === "error");
-  if (item) item.status = "skipped";
+  if (item) {
+    item.status = "skipped";
+    item.error = "";
+    item.failureStage = "";
+    item.controller = null;
+    item.abortAction = "";
+  }
   state.queuePaused = false;
   state.pausedItemId = null;
+  state.pauseRequested = false;
+  hideFeedback();
+  resetSteps();
   renderQueue();
   setBusyControls();
-  if (state.queue.some((entry) => entry.status === "queued")) {
-    void processQueue();
+  showToast("已跳过失败的条目");
+  if (state.queue.some((entry) => ["queued", "synthesizing", "retrying", "ready"].includes(entry.status))) {
+    pumpQueue();
   } else {
-    showToast("已跳过失败的条目");
+    syncQueueState();
   }
 }
 
 function handleQueuePauseClick() {
   if (!state.processing || state.queuePaused || state.pauseRequested) return;
-  const pending = state.queue.filter(isWaitingQueueItem).length;
-  if (pending === 0) return;
   state.pauseRequested = true;
   renderQueue();
-  showToast("将在当前条目完成后暂停队列");
+  showToast("将在进行中的合成 / 发送完成后暂停队列");
+  if (maybeFinalizePauseRequest()) return;
+  syncQueueState();
 }
 
 function handleQueueResume() {
@@ -2419,13 +2486,13 @@ function handleQueueResume() {
     item.attempts = 0;
     item.retryCount = 0;
     item.abortAction = "";
+    item.controller = null;
   }
+  hideFeedback();
+  resetSteps();
   renderQueue();
-  setBusyControls();
-  if (state.queue.some((entry) => entry.status === "queued")) {
-    showToast("已继续发送队列");
-    void processQueue();
-  }
+  showToast("已继续发送队列");
+  pumpQueue();
 }
 
 function handleQueueClear() {
@@ -2434,9 +2501,66 @@ function handleQueueClear() {
   state.queue = state.queue.filter((entry) => !isWaitingQueueItem(entry));
   state.queuePaused = false;
   state.pauseRequested = false;
+  state.pausedItemId = null;
+  hideFeedback();
+  resetSteps();
   renderQueue();
   setBusyControls();
   showToast(waiting > 0 ? `已清空排队中的 ${waiting} 条消息` : "没有排队中的消息");
+}
+
+function forcePauseQueueFromItem(targetItem, action) {
+  for (const item of state.queue) {
+    if (item === targetItem) continue;
+    if (isActiveQueueItem(item)) abortAndResetItem(item);
+  }
+  const controller = targetItem.controller;
+  targetItem.controller = null;
+  if (controller && !controller.signal.aborted) controller.abort();
+  state.currentQueueId = null;
+  state.currentAbort = null;
+  const preview = targetItem.text.length > 14 ? `${targetItem.text.slice(0, 14)}…` : targetItem.text;
+  if (action === "delete") {
+    const index = state.queue.indexOf(targetItem);
+    if (index >= 0) state.queue.splice(index, 1);
+    const remaining = state.queue.filter(isWaitingQueueItem).length;
+    state.pauseRequested = false;
+    state.pausedItemId = null;
+    resetSteps();
+    hideFeedback();
+    if (remaining > 0) {
+      state.queuePaused = true;
+      showFeedback(
+        "info",
+        "已删除正在处理的语音，发送队列已暂停",
+        `「${preview}」已从队列删除，后面还有 ${remaining} 条等待发送。点击「继续发送」可继续处理后面的消息。`,
+      );
+      showToast(`已删除正在处理的语音，队列已暂停（还有 ${remaining} 条）`);
+    } else {
+      state.queuePaused = false;
+      showToast("已删除正在处理的语音");
+    }
+  } else {
+    targetItem.status = "paused";
+    targetItem.error = "";
+    targetItem.failureStage = "";
+    targetItem.attempts = 0;
+    targetItem.retryCount = 0;
+    targetItem.abortAction = "";
+    state.queuePaused = true;
+    state.pauseRequested = false;
+    state.pausedItemId = null;
+    resetSteps();
+    hideFeedback();
+    const others = state.queue.filter(isWaitingQueueItem).length - 1;
+    showFeedback(
+      "info",
+      "当前语音已强制暂停，发送队列已暂停",
+      `「${preview}」的合成/发送已中止并保留在队列中${others > 0 ? `，后面还有 ${others} 条等待` : ""}。点击「继续发送」会重新处理这条消息，也可以删除它或清空排队。`,
+    );
+    showToast("已强制暂停当前语音，发送队列已暂停");
+  }
+  syncQueueState();
 }
 
 function handleQueueItemPause(event) {
@@ -2444,14 +2568,8 @@ function handleQueueItemPause(event) {
   if (!button) return;
   const id = Number(button.dataset.pauseId);
   const item = state.queue.find((entry) => entry.id === id);
-  if (!item || item.abortAction) return;
-  if (!state.processing || state.currentQueueId !== id) return;
-  if (!["synthesizing", "sending", "retrying"].includes(item.status)) return;
-  // 强制暂停：立即中止当前请求，由 processQueue 收尾并自动暂停整个队列。
-  item.abortAction = "pause";
-  const controller = state.currentAbort;
-  if (controller && !controller.signal.aborted) controller.abort();
-  renderQueue();
+  if (!item || !isActiveQueueItem(item)) return;
+  forcePauseQueueFromItem(item, "pause");
 }
 
 function handleQueueItemRemove(event) {
@@ -2461,27 +2579,17 @@ function handleQueueItemRemove(event) {
   const item = state.queue.find((entry) => entry.id === id);
   if (!item) return;
 
-  // 正在合成 / 发送 / 等待重试的当前条目：先中止请求，由 processQueue 统一移除并自动暂停队列。
-  if (
-    state.processing &&
-    state.currentQueueId === id &&
-    ["synthesizing", "sending", "retrying"].includes(item.status)
-  ) {
-    if (item.abortAction === "delete") return;
-    item.abortAction = "delete";
-    const controller = state.currentAbort;
-    if (controller && !controller.signal.aborted) controller.abort();
-    renderQueue();
+  if (isActiveQueueItem(item)) {
+    forcePauseQueueFromItem(item, "delete");
     return;
   }
 
   const index = state.queue.findIndex(
-    (entry) => entry.id === id && (entry.status === "queued" || entry.status === "paused"),
+    (entry) => entry.id === id && (entry.status === "queued" || entry.status === "paused" || entry.status === "ready"),
   );
   if (index < 0) return;
   const [removed] = state.queue.splice(index, 1);
   if (state.queuePaused && !state.pausedItemId && !state.queue.some(isWaitingQueueItem)) {
-    // 手动 / 强制暂停状态下删光了等待消息，自动恢复空闲状态。
     state.queuePaused = false;
     state.pauseRequested = false;
   }
@@ -2489,6 +2597,7 @@ function handleQueueItemRemove(event) {
   setBusyControls();
   const preview = removed.text.length > 14 ? `${removed.text.slice(0, 14)}…` : removed.text;
   showToast(`已删除排队消息：${preview}`);
+  pumpQueue();
 }
 
 async function handleSend() {
@@ -2532,10 +2641,11 @@ async function handleSend() {
     setBusyControls();
   }
   if (!onebotCheck?.ok) {
+    const reason = String(onebotCheck?.message || "无法连接 OneBot").replace(/[。.!！\s]+$/, "");
     showFeedback(
       "error",
       "OneBot 未连接",
-      `${onebotCheck?.message || "无法连接 OneBot"}。请先确认 OneBot 已启动并连接成功后再发送语音。`,
+      `${reason}。请先确认 OneBot 已启动并连接成功后再发送语音。`,
     );
     showToast("OneBot 未连接，未发送语音");
     els.textInput.focus();
@@ -2548,6 +2658,18 @@ async function handleSend() {
   clearPreviewCache();
   if (previewAudioBlob) closePreview();
 
+  let previewAudioBase64 = "";
+  let previewMimeType = "";
+  if (previewAudioBlob) {
+    try {
+      previewAudioBase64 = await blobToBase64(previewAudioBlob);
+      previewMimeType = previewAudioBlob.type || "audio/wav";
+    } catch {
+      previewAudioBase64 = "";
+      previewMimeType = "";
+    }
+  }
+
   if (!state.processing) {
     // 新一轮发送：清掉上一轮已经结束的记录。
     state.queue = state.queue.filter((item) => item.status === "queued");
@@ -2555,31 +2677,33 @@ async function handleSend() {
   const item = {
     id: ++state.queueSeq,
     text,
-    status: "queued",
+    status: previewAudioBase64 ? "ready" : "queued",
     error: "",
     failureStage: "",
     attempts: 0,
     retryCount: 0,
-    audioBlob: previewAudioBlob,
-    audioBase64: "",
-    audioMimeType: previewAudioBlob ? previewAudioBlob.type || "audio/wav" : "",
-    audioSource: previewAudioBlob ? "preview" : "",
+    audioBase64: previewAudioBase64,
+    audioMimeType: previewAudioBase64 ? previewMimeType : "",
+    audioSource: previewAudioBase64 ? "preview" : "",
+    controller: null,
+    abortAction: "",
   };
+  const aheadCount = state.queue.filter(
+    (entry) => !["done", "skipped", "error"].includes(entry.status),
+  ).length;
   state.queue.push(item);
 
-  // 点击发送后立即清空输入框，可直接继续输入下一条。
+  // 点击发送后立即清空输入框，可直接输入下一条；新消息会立即开始并发合成，发送仍严格按队列顺序。
   els.textInput.value = "";
   updateCharCount();
   els.textInput.focus();
   renderQueue();
-
-  if (state.processing) {
-    const waiting = state.queue.filter((entry) => entry.status === "queued").length;
-    showToast(waiting > 1 ? `已加入发送队列，前面还有 ${waiting - 1} 条` : "已加入发送队列");
-  } else {
-    void processQueue();
+  pumpQueue();
+  if (aheadCount > 0) {
+    showToast(`已加入发送队列，前面还有 ${aheadCount} 条`);
   }
 }
+
 async function handlePreview() {
   if (state.previewing) return;
   if (state.queuePaused) {
