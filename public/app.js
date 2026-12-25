@@ -1921,6 +1921,7 @@ async function sendWithProgress(text, onEvent, signal, audioPayload = null) {
       if (event.type === "error") {
         const error = new Error(event.error?.message || "发送失败");
         error.code = event.error?.code ?? "SEND_FAILED";
+        error.stage = event.stage || "";
         throw error;
       }
     });
@@ -1942,12 +1943,13 @@ async function sendWithProgress(text, onEvent, signal, audioPayload = null) {
   return finalResult;
 }
 
-function describeSuccess(result) {
+function describeSuccess(result, item = null) {
   const target = result.target ?? {};
   const name = target.name ? `「${target.name}」` : "";
   const id = target.id ? `（${target.id}）` : "";
   const messageId = result.messageId != null ? ` · 消息 ID ${result.messageId}` : "";
-  const synthPart = result.reusedPreview ? "使用试听音频" : `合成 ${formatMs(result.synthMs)}`;
+  const reusedPart = item?.audioSource === "generated" ? "使用已生成的语音" : "使用试听音频";
+  const synthPart = result.reusedPreview ? reusedPart : `合成 ${formatMs(result.synthMs)}`;
   return `已发送到${targetTypeLabel(target.type)}${name}${id}${messageId} · ${synthPart} · 总计 ${formatMs(result.totalMs)}`;
 }
 
@@ -1962,7 +1964,8 @@ const QUEUE_STATUS_LABELS = {
   paused: "已暂停",
 };
 
-// 每条消息失败后自动重试 MAX_AUTO_RETRIES 次；重试仍失败则自动暂停整个队列。
+// 仅语音合成失败后自动重试 MAX_AUTO_RETRIES 次；OneBot 发送失败不自动重试。
+// 手动重试时会直接复用已生成的语音，不再重新请求语音合成。
 const MAX_AUTO_RETRIES = 1;
 const RETRY_DELAY_MS = 1000;
 const sleep = (ms, signal) =>
@@ -2012,7 +2015,7 @@ function renderQueue() {
   } else if (state.queuePaused) {
     if (state.pausedItemId) {
       const pausedIndex = items.findIndex((item) => item.id === state.pausedItemId);
-      summary = `已暂停${pausedIndex >= 0 ? ` · 第 ${pausedIndex + 1} 条重试后仍失败` : ""}${pending > 0 ? ` · 还有 ${pending} 条等待` : ""}`;
+      summary = `已暂停${pausedIndex >= 0 ? ` · 第 ${pausedIndex + 1} 条失败待处理` : ""}${pending > 0 ? ` · 还有 ${pending} 条等待` : ""}`;
     } else if (pausedWaiting) {
       const pausedIndex = items.findIndex((item) => item.id === pausedWaiting.id);
       summary = `已强制暂停${pausedIndex >= 0 ? ` · 第 ${pausedIndex + 1} 条` : ""}${pending > 1 ? ` · 还有 ${pending - 1} 条等待` : ""}`;
@@ -2033,9 +2036,21 @@ function renderQueue() {
 
   if (failurePaused) {
     const pausedItem = items.find((item) => item.id === state.pausedItemId) ?? items.find((item) => item.status === "error");
-    els.queuePausedText.textContent = pausedItem
-      ? `「${pausedItem.text}」自动重试 ${MAX_AUTO_RETRIES} 次后仍失败：${pausedItem.error || "发送失败"}。队列已暂停，请选择重试此条或跳过并继续。`
-      : "队列已暂停，请选择重试或跳过。";
+    if (pausedItem) {
+      if (pausedItem.failureStage === "sending") {
+        const canReuse = Boolean(pausedItem.audioBase64 || pausedItem.audioBlob);
+        els.queuePausedText.textContent =
+          `「${pausedItem.text}」发送失败：${pausedItem.error || "发送失败"}。OneBot 发送失败不会自动重试，` +
+          (canReuse ? "点击「重试此条」会直接使用已生成的语音重新发送，或选择跳过并继续。" : "请选择重试此条或跳过并继续。");
+      } else if (pausedItem.failureStage === "synthesizing") {
+        els.queuePausedText.textContent =
+          `「${pausedItem.text}」语音合成失败（已自动重试 ${MAX_AUTO_RETRIES} 次后仍失败）：${pausedItem.error || "合成失败"}。队列已暂停，请选择重试此条或跳过并继续。`;
+      } else {
+        els.queuePausedText.textContent = `「${pausedItem.text}」发送失败：${pausedItem.error || "发送失败"}。队列已暂停，请选择重试此条或跳过并继续。`;
+      }
+    } else {
+      els.queuePausedText.textContent = "队列已暂停，请选择重试或跳过。";
+    }
   } else if (manualPaused) {
     if (pausedWaiting) {
       const others = pending - 1;
@@ -2094,36 +2109,43 @@ async function processQueue() {
       item.attempts = 0;
       item.retryCount = 0;
       item.error = "";
+      item.failureStage = "";
       item.abortAction = "";
       let result = null;
       let failure = null;
+      let failureStage = "";
       let cancelled = false;
 
-      // 初次尝试 + 最多 MAX_AUTO_RETRIES 次自动重试。
+      // 初次尝试 + 最多 MAX_AUTO_RETRIES 次自动重试（仅语音合成失败会重试）。
       while (true) {
-        const usesPreviewAudio = Boolean(item.audioBlob);
+        const hasCachedAudio = Boolean(item.audioBlob || item.audioBase64);
         item.attempts += 1;
-        item.status = item.attempts > 1 ? "retrying" : usesPreviewAudio ? "sending" : "synthesizing";
+        item.status = item.attempts > 1 ? "retrying" : hasCachedAudio ? "sending" : "synthesizing";
         renderQueue();
 
         closePreview();
         hideFeedback();
         resetSteps();
         setStep(els.stepInput, "done");
-        setStep(els.stepSynth, usesPreviewAudio ? "done" : "active");
-        setStep(els.stepSend, usesPreviewAudio ? "active" : "idle");
+        setStep(els.stepSynth, hasCachedAudio ? "done" : "active");
+        setStep(els.stepSend, hasCachedAudio ? "active" : "idle");
         setBusyControls();
 
         result = null;
         failure = null;
         const controller = new AbortController();
         state.currentAbort = controller;
+        let attemptStage = hasCachedAudio ? "sending" : "synthesizing";
         try {
-          // 复用试听音频：只做一次 Base64 转换，重试时继续使用，不再请求 TTS 合成。
+          // 复用试听音频或上一次已合成的语音：只做一次 Base64 转换，重试时直接发送，不再请求 TTS 合成。
           let audioPayload = null;
-          if (usesPreviewAudio) {
+          if (item.audioBlob) {
             if (!item.audioBase64) item.audioBase64 = await blobToBase64(item.audioBlob);
-            audioPayload = { base64: item.audioBase64, mimeType: item.audioBlob.type || "audio/wav" };
+            if (!item.audioMimeType) item.audioMimeType = item.audioBlob.type || "audio/wav";
+            if (!item.audioSource) item.audioSource = "preview";
+          }
+          if (item.audioBase64) {
+            audioPayload = { base64: item.audioBase64, mimeType: item.audioMimeType || "audio/wav" };
           }
           if (item.abortAction || controller.signal.aborted) {
             cancelled = true;
@@ -2133,6 +2155,7 @@ async function processQueue() {
               (event) => {
                 if (controller.signal.aborted || item.abortAction) return;
                 if (event.type === "progress" && event.stage === "synthesizing") {
+                  attemptStage = "synthesizing";
                   setStep(els.stepInput, "done");
                   setStep(els.stepSynth, "active");
                   setStep(els.stepSend, "idle");
@@ -2141,6 +2164,12 @@ async function processQueue() {
                     renderQueue();
                   }
                 } else if (event.type === "progress" && event.stage === "sending") {
+                  attemptStage = "sending";
+                  if (typeof event.audio === "string" && event.audio) {
+                    if (!item.audioBase64) item.audioBase64 = event.audio;
+                    if (!item.audioMimeType) item.audioMimeType = event.mimeType || "audio/wav";
+                    if (!item.audioSource) item.audioSource = "generated";
+                  }
                   setStep(els.stepInput, "done");
                   setStep(els.stepSynth, "done");
                   setStep(els.stepSend, "active");
@@ -2164,16 +2193,18 @@ async function processQueue() {
           cancelled = true;
           break;
         }
-        item.error = failure.message || "发送失败";
-        if (item.attempts > MAX_AUTO_RETRIES) break;
+        failureStage = String(failure.stage || attemptStage || "synthesizing");
+        item.error = failure.message || (failureStage === "sending" ? "发送失败" : "合成失败");
+        item.failureStage = failureStage;
+        // OneBot 发送失败不自动重试；只有语音合成失败才自动重试。
+        if (failureStage !== "synthesizing" || item.attempts > MAX_AUTO_RETRIES) break;
 
         item.retryCount = item.attempts;
         item.status = "retrying";
-        if (els.stepSynth.dataset.state === "active") setStep(els.stepSynth, "error");
-        else setStep(els.stepSend, "error");
+        setStep(els.stepSynth, "error");
         showFeedback(
           "info",
-          "发送失败，正在自动重试",
+          "语音合成失败，正在自动重试",
           `${item.error} · ${Math.round(RETRY_DELAY_MS / 100) / 10} 秒后进行第 ${item.attempts} 次自动重试（最多 ${MAX_AUTO_RETRIES} 次）`,
         );
         renderQueue();
@@ -2217,6 +2248,7 @@ async function processQueue() {
         } else {
           item.status = "paused";
           item.error = "";
+          item.failureStage = "";
           item.attempts = 0;
           item.retryCount = 0;
           state.queuePaused = true;
@@ -2237,28 +2269,48 @@ async function processQueue() {
 
       if (failure) {
         item.status = "error";
-        if (els.stepSynth.dataset.state === "active") setStep(els.stepSynth, "error");
-        else setStep(els.stepSend, "error");
+        item.failureStage = failureStage || item.failureStage || "";
+        if (failureStage === "sending") {
+          setStep(els.stepSynth, "done");
+          setStep(els.stepSend, "error");
+        } else if (els.stepSynth.dataset.state === "active") {
+          setStep(els.stepSynth, "error");
+        } else {
+          setStep(els.stepSend, "error");
+        }
         state.queuePaused = true;
         state.pausedItemId = item.id;
         setBusyControls();
         renderQueue();
-        showFeedback(
-          "error",
-          "语音发送失败，队列已暂停",
-          `${item.error}（已自动重试 ${MAX_AUTO_RETRIES} 次后仍失败，请在发送队列中选择「重试此条」或「跳过并继续」）`,
-        );
-        showToast("自动重试失败，发送队列已暂停");
+        if (failureStage === "sending") {
+          const reusesAudio = Boolean(item.audioBase64 || item.audioBlob);
+          showFeedback(
+            "error",
+            "语音发送失败，队列已暂停",
+            `${item.error}（OneBot 发送失败不会自动重试${reusesAudio ? "，点击「重试此条」会直接使用已生成的语音重新发送" : ""}；也可以选择「跳过并继续」）`,
+          );
+          showToast("语音发送失败，发送队列已暂停");
+        } else {
+          showFeedback(
+            "error",
+            "语音合成失败，队列已暂停",
+            `${item.error}（语音合成失败已自动重试 ${MAX_AUTO_RETRIES} 次仍失败，请在发送队列中选择「重试此条」或「跳过并继续」）`,
+          );
+          showToast("语音合成失败，发送队列已暂停");
+        }
         break;
       }
 
       item.status = "done";
       item.error = "";
+      item.failureStage = "";
       setStep(els.stepInput, "done");
       setStep(els.stepSynth, "done");
       setStep(els.stepSend, "done");
-      showFeedback("success", "语音发送成功", describeSuccess(result));
+      showFeedback("success", "语音发送成功", describeSuccess(result, item));
       showToast("语音已发送");
+      item.audioBase64 = "";
+      item.audioBlob = null;
       setStatus(els.onebotStatus, els.onebotStatusText, "ok", "OneBot 已连接");
       renderQueue();
     }
@@ -2295,6 +2347,7 @@ function handleQueueRetry() {
   if (item) {
     item.status = "queued";
     item.error = "";
+    item.failureStage = "";
     item.attempts = 0;
     item.retryCount = 0;
     renderQueue();
@@ -2339,6 +2392,7 @@ function handleQueueResume() {
     if (item.status !== "paused") continue;
     item.status = "queued";
     item.error = "";
+    item.failureStage = "";
     item.attempts = 0;
     item.retryCount = 0;
     item.abortAction = "";
@@ -2458,10 +2512,13 @@ async function handleSend() {
     text,
     status: "queued",
     error: "",
+    failureStage: "",
     attempts: 0,
     retryCount: 0,
     audioBlob: previewAudioBlob,
     audioBase64: "",
+    audioMimeType: previewAudioBlob ? previewAudioBlob.type || "audio/wav" : "",
+    audioSource: previewAudioBlob ? "preview" : "",
   };
   state.queue.push(item);
 

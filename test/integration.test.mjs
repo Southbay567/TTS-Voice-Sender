@@ -285,6 +285,10 @@ test("端到端：保存配置 → 测试连接 → 读取群 → 试听 → 发
     assert.equal(lines[0].stage, "synthesizing");
     assert.match(lines[0].message, /FishAudio/);
     assert.equal(lines[1].stage, "sending");
+    assert.ok(typeof lines[1].audio === "string" && lines[1].audio.length > 0);
+    const cachedAudio = Buffer.from(lines[1].audio, "base64");
+    assert.equal(cachedAudio.subarray(0, 4).toString("ascii"), "RIFF");
+    assert.deepEqual([...getWavData(cachedAudio).data.subarray(-4)], [1, 2, 3, 4]);
     assert.equal(lines[2].result.ok, true);
     assert.equal(lines[2].result.messageId, 777);
 
@@ -597,6 +601,120 @@ test("试听复用：/api/send 携带试听音频时跳过 TTS，直接发送到
     assert.equal(errorPayload.error.code, "AUDIO_INVALID");
     assert.equal(ttsRequests, 1);
     assert.equal(oneBotSends.length, 2);
+  } finally {
+    await close(app.server);
+    await close(ttsServer);
+    await close(oneBotServer);
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("流式失败阶段：TTS 失败标记 synthesizing，OneBot 发送失败标记 sending 并回传已生成音频", async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "tts-sender-stage-"));
+  const configPath = path.join(tempDir, "config.json");
+  const audioBytes = makeWav(Buffer.from([9, 8, 7, 6]));
+  let ttsMode = "fail";
+  let ttsRequests = 0;
+  let oneBotMode = "fail";
+  let oneBotSends = 0;
+
+  const ttsServer = http.createServer(async (req, res) => {
+    ttsRequests += 1;
+    await readBody(req);
+    if (ttsMode === "fail") {
+      res.writeHead(402, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ message: "余额不足" }));
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": audioBytes.length });
+    res.end(audioBytes);
+  });
+  const oneBotServer = http.createServer(async (req, res) => {
+    await readBody(req);
+    const action = req.url.split("?")[0].replace(/^\//, "");
+    if (action === "send_group_msg") oneBotSends += 1;
+    if (action === "send_group_msg" && oneBotMode === "fail") {
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ status: "failed", retcode: 1200, wording: "send failed" }));
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ status: "ok", retcode: 0, data: action === "send_group_msg" ? { message_id: 99 } : null }));
+  });
+
+  const ttsUrl = await listen(ttsServer);
+  const oneBotUrl = await listen(oneBotServer);
+  const app = createApp({ configPath, logger: { info() {}, error() {} } });
+  const appUrl = await listen(app.server);
+
+  const postStream = async (payload) => {
+    const response = await fetch(`${appUrl}/api/send`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
+      body: JSON.stringify(payload),
+    });
+    assert.equal(response.status, 200);
+    return (await response.text()).trim().split("\n").map((line) => JSON.parse(line));
+  };
+
+  try {
+    let response = await fetch(`${appUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tts: {
+          provider: "fishaudio",
+          providers: {
+            fishaudio: { baseUrl: ttsUrl, apiKey: "fish-key", referenceId: "voice-ref", model: "s3-pro-free", format: "wav" },
+          },
+        },
+        onebot: { transport: "http", httpUrl: oneBotUrl, targetType: "group", targetId: "123456", targetName: "测试群" },
+      }),
+    });
+    assert.equal(response.status, 200);
+
+    // 1) 语音合成失败：进度只到 synthesizing，错误事件带 stage=synthesizing。
+    let lines = await postStream({ text: "合成失败测试" });
+    assert.deepEqual(lines.map((event) => event.type), ["progress", "error"]);
+    assert.equal(lines[0].stage, "synthesizing");
+    assert.equal(lines[1].stage, "synthesizing");
+    assert.equal(lines[1].error.code, "TTS_PAYMENT_REQUIRED");
+    assert.equal(ttsRequests, 1);
+    assert.equal(oneBotSends, 0);
+
+    // 2) 合成成功但 OneBot 发送失败：sending 事件回传已生成的音频，错误事件带 stage=sending。
+    ttsMode = "ok";
+    lines = await postStream({ text: "发送失败测试" });
+    assert.deepEqual(lines.map((event) => event.type), ["progress", "progress", "error"]);
+    assert.equal(lines[0].stage, "synthesizing");
+    assert.equal(lines[1].stage, "sending");
+    assert.equal(lines[2].stage, "sending");
+    assert.equal(lines[2].error.code, "ONEBOT_HTTP_ERROR");
+    assert.equal(ttsRequests, 2);
+    assert.equal(oneBotSends, 1);
+    assert.ok(typeof lines[1].audio === "string" && lines[1].audio.length > 0);
+    const cachedAudioBase64 = lines[1].audio;
+    const cached = Buffer.from(cachedAudioBase64, "base64");
+    assert.equal(cached.subarray(0, 4).toString("ascii"), "RIFF");
+    assert.deepEqual([...getWavData(cached).data.subarray(-4)], [9, 8, 7, 6]);
+
+    // 3) 使用回传音频重试：不再请求 TTS；OneBot 恢复后同一音频可直接发送成功。
+    lines = await postStream({ text: "发送失败测试", audio: cachedAudioBase64, mimeType: "audio/wav" });
+    assert.deepEqual(lines.map((event) => event.type), ["progress", "error"]);
+    assert.equal(lines[0].stage, "sending");
+    assert.equal(lines[1].stage, "sending");
+    assert.equal(ttsRequests, 2, "携带已生成音频重试时不应再次请求 TTS");
+    assert.equal(oneBotSends, 2);
+
+    oneBotMode = "ok";
+    lines = await postStream({ text: "发送失败测试", audio: cachedAudioBase64, mimeType: "audio/wav" });
+    assert.deepEqual(lines.map((event) => event.type), ["progress", "result"]);
+    assert.equal(lines[0].stage, "sending");
+    assert.equal(lines[1].result.ok, true);
+    assert.equal(lines[1].result.reusedPreview, true);
+    assert.equal(lines[1].result.messageId, 99);
+    assert.equal(ttsRequests, 2);
+    assert.equal(oneBotSends, 3);
   } finally {
     await close(app.server);
     await close(ttsServer);

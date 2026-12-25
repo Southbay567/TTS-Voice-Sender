@@ -97,20 +97,20 @@ async function readJsonBody(req, maxBytes = MAX_JSON_BYTES) {
   }
 }
 
-// 直接发送试听音频时，请求体里携带 Base64 音频数据；空值表示仍走正常文字合成。
+// 直接发送已有音频（试听音频或上一次已合成的语音）时，请求体里携带 Base64 音频数据；空值表示仍走正常文字合成。
 function decodeDirectAudio(value) {
   if (typeof value !== "string") return null;
   const cleaned = value.replace(/\s+/g, "");
   if (!cleaned) return null;
   if (!BASE64_PATTERN.test(cleaned)) {
-    throw new AppError("试听音频数据格式不正确", { status: 400, code: "AUDIO_INVALID" });
+    throw new AppError("直接发送的音频数据格式不正确", { status: 400, code: "AUDIO_INVALID" });
   }
   const audio = Buffer.from(cleaned, "base64");
   if (!audio.length) {
-    throw new AppError("试听音频数据为空", { status: 400, code: "AUDIO_INVALID" });
+    throw new AppError("直接发送的音频数据为空", { status: 400, code: "AUDIO_INVALID" });
   }
   if (audio.length > MAX_DIRECT_AUDIO_BYTES) {
-    throw new AppError("试听音频过大，无法直接发送", { status: 413, code: "AUDIO_TOO_LARGE" });
+    throw new AppError("音频过大，无法直接发送", { status: 413, code: "AUDIO_TOO_LARGE" });
   }
   return audio;
 }
@@ -333,12 +333,14 @@ export function createApp({
         };
         res.on("close", onResponseClose);
         let streaming = false;
+        let failureStage = "request";
         try {
           await previous;
           if (abortController.signal.aborted) return;
 
           const body = await readJsonBody(req, MAX_SEND_BODY_BYTES);
           const directAudio = decodeDirectAudio(body?.audio);
+          failureStage = directAudio ? "sending" : "synthesizing";
           // 直接发送试听音频时，text 仅用于日志，可省略；正常流程仍要求填写文字。
           const text = directAudio
             ? typeof body?.text === "string" && body.text.trim()
@@ -382,6 +384,7 @@ export function createApp({
             // 复用刚试听过的音频，跳过语音合成，直接发送到 OneBot。
             speech = { audio: directAudio, mimeType: "application/octet-stream" };
           } else {
+            failureStage = "synthesizing";
             const synthStarted = Date.now();
             speech = await synthesizeSpeech({
               ttsConfig: config.tts,
@@ -390,6 +393,7 @@ export function createApp({
               signal: abortController.signal,
             });
             synthMs = Date.now() - synthStarted;
+            failureStage = "sending";
           }
           if (abortController.signal.aborted) {
             throw new AppError("请求已取消", { status: 499, code: "REQUEST_CANCELLED" });
@@ -398,10 +402,11 @@ export function createApp({
             writeNdjson(res, {
               type: "progress",
               stage: "sending",
-              message: directAudio ? "正在发送试听音频到 OneBot…" : "语音已生成，正在发送到 OneBot…",
+              message: directAudio ? "正在发送已有音频到 OneBot…" : "语音已生成，正在发送到 OneBot…",
               synthMs,
               audioBytes: speech.audio.length,
               reusedPreview: Boolean(directAudio),
+              ...(directAudio ? {} : { audio: speech.audio.toString("base64"), mimeType: speech.mimeType || "audio/wav" }),
             });
           }
 
@@ -441,7 +446,7 @@ export function createApp({
           }
           logger.error?.(`[send] failed code=${error?.code ?? "UNKNOWN"}: ${error?.message ?? error}`);
           if (streaming) {
-            writeNdjson(res, { type: "error", error: publicError(error) });
+            writeNdjson(res, { type: "error", stage: failureStage, error: publicError(error) });
             res.end();
           } else {
             throw error;
