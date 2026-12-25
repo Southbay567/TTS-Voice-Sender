@@ -28,6 +28,7 @@
 
 ## 本次内容（v1.4.2）
 
+- **发送前检查 OneBot 连接 + 更新按钮尺寸统一**：点击「确认并发送语音」前会先实际测试 OneBot 连接（`/api/onebot/test`），未连接时提示「OneBot 未连接」并保留输入框内容，不入队、不请求语音合成；恢复连接后可直接再次点击发送。右上角「更新↑」按钮的字号和高度调整为与左右状态标签一致，箭头保持略大。
 - **发送失败不再自动重试，重试复用已生成语音**：OneBot 发送失败时不再自动重试，直接报错并暂停发送队列；点击「重试此条」会直接使用已经生成好的语音重新发送，不再请求一次语音合成。语音合成失败保持原有逻辑（自动重试 1 次，仍失败再暂停报错，手动重试才重新合成）。流式发送事件会回传已生成音频并标记失败阶段（`synthesizing` / `sending`）。
 - **代理支持 SOCKS4 / SOCKS5**：所有 HTTP 类 TTS 服务（含自定义 TTS）与自动更新检查现在除了 HTTP / HTTPS 代理，还支持 `socks4://`、`socks4a://`、`socks5://`、`socks5h://`、`socks://` 代理（可带 `用户名:密码@`）。`socks4://` 由本机解析目标域名，`socks4a://` 与 SOCKS5 系列由代理解析域名；SOCKS5 支持无认证与用户名密码认证。自动更新候选也会读取环境变量中的 SOCKS 代理。Edge TTS 使用 WebSocket，仍只支持 HTTP / HTTPS 代理。
 - 支持 **16 家语音合成服务**：FishAudio、OpenAI、StepFun、DeepSeek、MiMo、Genie、Edge、GSV、GSVI、阿里云百炼、Azure、MiniMax、火山引擎、Gemini、ElevenLabs，以及用于接入未覆盖第三方接口的 **自定义 TTS(API)**。

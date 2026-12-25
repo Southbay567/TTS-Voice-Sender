@@ -174,6 +174,7 @@ const state = {
   groups: [],
   friends: [],
   processing: false,
+  onebotPreflight: false,
   queue: [],
   queueSeq: 0,
   currentQueueId: null,
@@ -1101,22 +1102,30 @@ function updateCharCount() {
 }
 
 function setBusyControls() {
-  const busy = state.processing || state.previewing;
+  const busy = state.processing || state.previewing || state.onebotPreflight;
   // 队列处理中仍可点击发送把新内容加入队列；队列暂停时禁用发送按钮，等待用户选择重试或跳过。
   els.previewBtn.disabled = busy || state.queuePaused;
   els.quickTargetTypeBtn.disabled = busy || state.queuePaused || state.switchingTarget;
   els.targetHistoryBtn.disabled = busy || state.queuePaused || state.switchingTarget;
-  els.sendBtn.disabled = state.previewing || state.queuePaused;
-  els.sendBtn.classList.toggle("is-busy", state.processing);
+  els.sendBtn.disabled = state.previewing || state.queuePaused || state.onebotPreflight;
+  els.sendBtn.classList.toggle("is-busy", state.processing || state.onebotPreflight);
   const pausedTitle = state.pausedItemId
     ? "发送队列已暂停，请先处理失败的条目"
     : "发送队列已手动暂停，请先点击「继续发送」或「清空排队」";
-  els.sendBtn.title = state.processing
-    ? "当前队列处理中，点击可将输入框中的文字加入队列"
-    : state.queuePaused
-      ? pausedTitle
-      : "";
-  els.sendBtnLabel.textContent = state.processing ? "加入发送队列" : state.queuePaused ? "队列已暂停" : DEFAULT_SEND_LABEL;
+  els.sendBtn.title = state.onebotPreflight
+    ? "正在检查 OneBot 连接…"
+    : state.processing
+      ? "当前队列处理中，点击可将输入框中的文字加入队列"
+      : state.queuePaused
+        ? pausedTitle
+        : "";
+  els.sendBtnLabel.textContent = state.onebotPreflight
+    ? "正在检查 OneBot…"
+    : state.processing
+      ? "加入发送队列"
+      : state.queuePaused
+        ? "队列已暂停"
+        : DEFAULT_SEND_LABEL;
 }
 
 function setSectionStatus(element, message, type = "") {
@@ -1643,6 +1652,20 @@ async function checkOneBotStatus({ silent = false, updateModalResult = false } =
 
 async function handleTestOneBot() {
   await saveOneBotSection({ silent: true, updateModalResult: true });
+}
+
+// 确认发送前先检查 OneBot 是否真的能连上（不是只看静态配置是否填写）。
+async function checkOneBotConnectionBeforeSend() {
+  setStatus(els.onebotStatus, els.onebotStatusText, "idle", "OneBot 检测中…");
+  try {
+    const result = await apiJson("/api/onebot/test", { method: "POST", body: "{}" });
+    updateOneBotPillFromResult(result);
+    if (result?.ok) return { ok: true, message: "" };
+    return { ok: false, message: "OneBot 未连接" };
+  } catch (error) {
+    setStatus(els.onebotStatus, els.onebotStatusText, "error", "OneBot 未连接");
+    return { ok: false, message: error?.message || "OneBot 未连接" };
+  }
 }
 
 function fillGroupSelect() {
@@ -2469,6 +2492,7 @@ function handleQueueItemRemove(event) {
 }
 
 async function handleSend() {
+  if (state.onebotPreflight) return;
   if (state.queuePaused) {
     showToast(
       state.pausedItemId
@@ -2494,6 +2518,27 @@ async function handleSend() {
   if (!state.config?.ready) {
     showToast(`请先完成设置：${state.config?.missing?.join("、") || "连接配置"}`);
     openSettings();
+    return;
+  }
+
+  // 发送前先检测 OneBot 连接；连接失败时不入队、不清空输入框，也不请求语音合成。
+  state.onebotPreflight = true;
+  setBusyControls();
+  let onebotCheck;
+  try {
+    onebotCheck = await checkOneBotConnectionBeforeSend();
+  } finally {
+    state.onebotPreflight = false;
+    setBusyControls();
+  }
+  if (!onebotCheck?.ok) {
+    showFeedback(
+      "error",
+      "OneBot 未连接",
+      `${onebotCheck?.message || "无法连接 OneBot"}。请先确认 OneBot 已启动并连接成功后再发送语音。`,
+    );
+    showToast("OneBot 未连接，未发送语音");
+    els.textInput.focus();
     return;
   }
 
